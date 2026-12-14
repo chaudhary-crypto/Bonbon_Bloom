@@ -1,8 +1,12 @@
 package com.example.audio
 
+import android.content.Context
 import android.media.AudioAttributes
+import android.media.AudioFocusRequest
 import android.media.AudioFormat
+import android.media.AudioManager
 import android.media.AudioTrack
+import android.os.Build
 import android.util.Log
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -47,6 +51,78 @@ object SoundManager {
     private const val SAMPLE_RATE = 22050
     private const val CHUNK_SAMPLES = 512
 
+    private var audioManager: AudioManager? = null
+    private var focusRequestObj: Any? = null
+    @Volatile
+    private var audioFocusPaused = false
+    @Volatile
+    private var audioDuckMultiplier = 1.0
+
+    private val focusChangeListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
+        when (focusChange) {
+            AudioManager.AUDIOFOCUS_LOSS,
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
+                audioFocusPaused = true
+                pause()
+            }
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
+                audioDuckMultiplier = 0.25
+            }
+            AudioManager.AUDIOFOCUS_GAIN -> {
+                audioFocusPaused = false
+                audioDuckMultiplier = 1.0
+                if (isAppInForeground && musicEnabled) {
+                    startAudioEngine()
+                }
+            }
+        }
+    }
+
+    fun init(context: Context) {
+        try {
+            audioManager = context.applicationContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+        } catch (_: Throwable) {}
+    }
+
+    private fun requestAudioFocusSafe(): Boolean {
+        val am = audioManager ?: return true
+        return try {
+            val res = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+                    .setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_GAME)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                            .build()
+                    )
+                    .setAcceptsDelayedFocusGain(true)
+                    .setOnAudioFocusChangeListener(focusChangeListener)
+                    .build()
+                focusRequestObj = req
+                am.requestAudioFocus(req)
+            } else {
+                @Suppress("DEPRECATION")
+                am.requestAudioFocus(focusChangeListener, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+            }
+            res == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+        } catch (_: Throwable) {
+            true
+        }
+    }
+
+    private fun abandonAudioFocusSafe() {
+        val am = audioManager ?: return
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                (focusRequestObj as? AudioFocusRequest)?.let { am.abandonAudioFocusRequest(it) }
+                focusRequestObj = null
+            } else {
+                @Suppress("DEPRECATION")
+                am.abandonAudioFocus(focusChangeListener)
+            }
+        } catch (_: Throwable) {}
+    }
+
     private var audioTrack: AudioTrack? = null
     private var streamingJob: Job? = null
     private var isEngineRunning = false
@@ -90,8 +166,9 @@ object SoundManager {
      */
     @Synchronized
     fun startAudioEngine() {
-        if (!isAppInForeground) return
+        if (!isAppInForeground || audioFocusPaused) return
         if (isEngineRunning && streamingJob?.isActive == true) return
+        requestAudioFocusSafe()
 
         stopAudioEngine()
 
@@ -188,7 +265,7 @@ object SoundManager {
                             }
                         }
 
-                        pcmChunk[i] = mixedSample.toInt().coerceIn(-32767, 32767).toShort()
+                        pcmChunk[i] = (mixedSample * audioDuckMultiplier).toInt().coerceIn(-32767, 32767).toShort()
                     }
 
                     try {
@@ -218,6 +295,7 @@ object SoundManager {
             }
         } catch (_: Throwable) {}
         audioTrack = null
+        abandonAudioFocusSafe()
     }
 
     @Synchronized

@@ -322,8 +322,8 @@ class BonbonBloomTest {
         )
         assertFalse("Normal user must NEVER have admin privileges", normalProfile.isAdmin)
         assertEquals("Normal user starts at level 1", 1, normalProfile.highestUnlockedLevel)
-        assertEquals("Normal user starting coins", 500, normalProfile.coins)
-        assertEquals("Normal user starting diamonds", 25, normalProfile.diamonds)
+        assertEquals("Normal user starting coins", 15, normalProfile.coins)
+        assertEquals("Normal user starting diamonds", 1, normalProfile.diamonds)
 
         // Simulate normal user earning coins and leveling up
         val progressedNormal = normalProfile.copy(
@@ -359,7 +359,8 @@ class BonbonBloomTest {
         assertFalse(guest.isAdmin)
         assertFalse(guest.isLoggedIn)
         assertEquals(1, guest.highestUnlockedLevel)
-        assertEquals(500, guest.coins)
+        assertEquals(15, guest.coins)
+        assertEquals(1, guest.diamonds)
     }
 
     @Test
@@ -418,5 +419,109 @@ class BonbonBloomTest {
         assertTrue("Rewarded ad unit ID must be configured", com.example.BuildConfig.ADMOB_REWARDED_ID.isNotEmpty())
         assertTrue("Privacy policy URL must be configured", com.example.BuildConfig.PRIVACY_POLICY_URL.isNotEmpty())
         assertTrue("Terms of service URL must be configured", com.example.BuildConfig.TERMS_URL.isNotEmpty())
+    }
+
+    @Test
+    fun testScarceStarterDefaultsAndPsychologicalLevelHelpers() {
+        val starter = UserProfile()
+        assertEquals(15, starter.coins)
+        assertEquals(1, starter.diamonds)
+        assertEquals(1, starter.hammerCount)
+        assertEquals(0, starter.shuffleCount)
+        assertEquals(0, starter.colorBlastCount)
+        assertEquals(0, starter.extraMovesCount)
+        assertEquals(0, starter.magicWandCount)
+        assertEquals(0, starter.cosmicBlastCount)
+
+        // Level difficulty & tactical hints across 1..1000
+        for (lvl in listOf(1, 5, 25, 50, 120, 500, 1000)) {
+            val cfg = LevelCatalog.getLevel(lvl)
+            val label = LevelCatalog.getDifficultyLabel(lvl)
+            val hint = LevelCatalog.getTacticalHint(cfg)
+            assertTrue("Difficulty label should not be blank for level $lvl", label.isNotBlank())
+            assertTrue("Tactical hint should not be blank for level $lvl", hint.isNotBlank())
+        }
+        assertTrue(LevelCatalog.getDifficultyLabel(50).contains("BOSS", ignoreCase = true))
+
+        // Near-miss telemetry calculation
+        val lvl1 = LevelCatalog.getLevel(1)
+        val (pct, msg) = com.example.ui.screens.computeNearMissMessage(
+            level = lvl1,
+            score = (lvl1.targetScore * 0.8f).toInt(),
+            objectiveProgress = 1
+        )
+        assertTrue("Near-miss pct should be in 0..99", pct in 0..99)
+        assertTrue("Near-miss message should explain shortfall", msg.isNotBlank())
+    }
+
+    @Test
+    fun testRoadmapAnimationStylesAndOAuthFallbackDetection() {
+        val distinctStyles = (1..6).map { com.example.ui.components.roadmapAnimationStyleForLevel(it) }.toSet()
+        assertEquals(
+            "Every 6 consecutive levels must cycle all 6 distinct roadmap animation styles",
+            6,
+            distinctStyles.size
+        )
+        assertEquals(
+            com.example.ui.components.roadmapAnimationStyleForLevel(1),
+            com.example.ui.components.roadmapAnimationStyleForLevel(7)
+        )
+
+        // Auth fallback trigger checks
+        assertTrue(
+            com.example.auth.GoogleAuthManager.shouldTriggerOAuthFallback(
+                androidx.credentials.exceptions.NoCredentialException("no cred")
+            )
+        )
+        assertTrue(
+            com.example.auth.GoogleAuthManager.shouldTriggerOAuthFallback(
+                androidx.credentials.exceptions.GetCredentialProviderConfigurationException("sha1")
+            )
+        )
+        assertTrue(
+            com.example.auth.GoogleAuthManager.shouldTriggerOAuthFallback(
+                IllegalStateException("10: DEVELOPER_ERROR")
+            )
+        )
+        assertTrue(
+            com.example.auth.GoogleAuthManager.shouldTriggerOAuthFallback(
+                IllegalStateException("28444 Developer console is not set up correctly")
+            )
+        )
+        assertFalse(
+            com.example.auth.GoogleAuthManager.shouldTriggerOAuthFallback(
+                androidx.credentials.exceptions.GetCredentialCancellationException("user cancelled")
+            )
+        )
+    }
+
+    @Test
+    fun testRocketDirectionsThemedBiomesAndCountryCatalog() {
+        // RocketRow clears horizontal row (same row, all columns 0..7)
+        val rowOrigin = GridPosition(row = 4, col = 3)
+        val rowTargets = GameEngine.computeRocketTargets(SpecialType.RocketRow, rowOrigin, boardRows = 10, boardCols = 8)
+        assertEquals(8, rowTargets.size)
+        assertTrue("RocketRow must clear ONLY horizontal row 4", rowTargets.all { it.row == 4 })
+        assertEquals((0..7).toSet(), rowTargets.map { it.col }.toSet())
+
+        // RocketCol clears vertical column (all rows 0..9, same column)
+        val colOrigin = GridPosition(row = 4, col = 3)
+        val colTargets = GameEngine.computeRocketTargets(SpecialType.RocketCol, colOrigin, boardRows = 10, boardCols = 8)
+        assertEquals(10, colTargets.size)
+        assertTrue("RocketCol must clear ONLY vertical col 3", colTargets.all { it.col == 3 })
+        assertEquals((0..9).toSet(), colTargets.map { it.row }.toSet())
+
+        // Themed world maps include Jungle (Ch 1), Winter (Ch 2), and all 6 distinct biomes
+        assertEquals(com.example.game.MapBiome.Jungle, LevelCatalog.getBiomeForChapter(1))
+        assertEquals(com.example.game.MapBiome.Winter, LevelCatalog.getBiomeForChapter(2))
+        val allBiomes = LevelCatalog.CHAPTERS.map { it.biome }.toSet()
+        assertEquals(com.example.game.MapBiome.entries.toSet(), allBiomes)
+
+        // CountryCatalog normalization, flags, and labels
+        assertEquals("IN", com.example.data.CountryCatalog.normalizeCode("in"))
+        assertEquals("🇮🇳", com.example.data.CountryCatalog.flagForCode("IN"))
+        assertEquals("India", com.example.data.CountryCatalog.nameForCode("IN"))
+        assertEquals("🇺🇸 United States", com.example.data.CountryCatalog.labelForCode("US"))
+        assertTrue(com.example.data.CountryCatalog.COUNTRIES.size >= 30)
     }
 }

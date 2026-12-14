@@ -11,8 +11,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -43,6 +46,7 @@ fun BannerAdView(
     val hasRemovedAds by PlayBillingManager.hasRemovedAds.collectAsState()
     val isTestAdsMode by AdManager.isTestAdsMode.collectAsState()
     val canRequestAds by ConsentManager.canRequestAdsState.collectAsState()
+    val isSdkReady by ConsentManager.isMobileAdsSdkReady.collectAsState()
 
     // If player purchased Remove Ads, do not display or load banners
     if (hasRemovedAds) {
@@ -58,9 +62,6 @@ fun BannerAdView(
 
     val effectiveAdUnit = adUnitId ?: AdManager.currentBannerAdUnitId
 
-    var isAdLoaded by remember { mutableStateOf(false) }
-    var adLoadFailed by remember { mutableStateOf(false) }
-
     if (isInEditMode) {
         Box(
             modifier = modifier
@@ -74,12 +75,21 @@ fun BannerAdView(
         return
     }
 
-    var adViewRef by remember { mutableStateOf<AdView?>(null) }
+    // Ensure MobileAds SDK is initialized before constructing/loading the AdView
+    LaunchedEffect(isTestAdsMode, canRequestAds) {
+        ConsentManager.initializeMobileAds(context)
+    }
 
-    DisposableEffect(Unit) {
+    var isAdLoaded by remember(effectiveAdUnit) { mutableStateOf(false) }
+    var adLoadFailed by remember(effectiveAdUnit) { mutableStateOf(false) }
+    var retryCount by remember(effectiveAdUnit) { mutableIntStateOf(0) }
+    var adViewRef by remember(effectiveAdUnit) { mutableStateOf<AdView?>(null) }
+
+    DisposableEffect(effectiveAdUnit) {
         onDispose {
             try {
                 adViewRef?.destroy()
+                adViewRef = null
             } catch (_: Throwable) {}
         }
     }
@@ -93,58 +103,73 @@ fun BannerAdView(
             .border(1.dp, Color(0xFFE0E0E0), RoundedCornerShape(8.dp)),
         contentAlignment = Alignment.Center
     ) {
-        AndroidView(
-            factory = { ctx ->
-                val container = android.widget.FrameLayout(ctx)
-                fun loadAdIntoContainer(unitId: String) {
-                    try {
-                        container.removeAllViews()
-                        val adView = AdView(ctx).apply {
-                            setAdSize(AdSize.BANNER)
-                            this.adUnitId = unitId
-                            setOnPaidEventListener { adValue ->
-                                AdManager.logAdImpressionRevenue(ctx, adValue, "banner", unitId)
-                            }
-                            adListener = object : AdListener() {
-                                override fun onAdLoaded() {
-                                    isAdLoaded = true
-                                    adLoadFailed = false
-                                    Log.d("BannerAdView", "Banner ad loaded successfully ($unitId)")
-                                }
-
-                                override fun onAdFailedToLoad(error: LoadAdError) {
-                                    Log.w("BannerAdView", "Banner ad failed [$unitId - ${error.code}]: ${error.message}")
-                                    if (unitId != AdManager.TEST_BANNER_AD_UNIT_ID) {
-                                        Log.i("BannerAdView", "Switching to Google Test Banner...")
-                                        container.post {
-                                            loadAdIntoContainer(AdManager.TEST_BANNER_AD_UNIT_ID)
+        if (isSdkReady) {
+            key(effectiveAdUnit) {
+                AndroidView(
+                    factory = { ctx ->
+                        val container = android.widget.FrameLayout(ctx)
+                        fun loadAdIntoContainer(unitId: String) {
+                            try {
+                                adViewRef?.destroy()
+                                container.removeAllViews()
+                                val adView = AdView(ctx).apply {
+                                    setAdSize(AdSize.BANNER)
+                                    this.adUnitId = unitId
+                                    setOnPaidEventListener { adValue ->
+                                        AdManager.logAdImpressionRevenue(ctx, adValue, "banner", unitId)
+                                    }
+                                    adListener = object : AdListener() {
+                                        override fun onAdLoaded() {
+                                            isAdLoaded = true
+                                            adLoadFailed = false
+                                            retryCount = 0
+                                            Log.d("BannerAdView", "Banner ad loaded successfully ($unitId)")
                                         }
-                                    } else {
-                                        isAdLoaded = false
-                                        adLoadFailed = true
+
+                                        override fun onAdFailedToLoad(error: LoadAdError) {
+                                            Log.w("BannerAdView", "Banner ad failed [$unitId - ${error.code}]: ${error.message}")
+                                            if ((AdManager.supportsTestAdsMode || isTestAdsMode) && unitId != AdManager.TEST_BANNER_AD_UNIT_ID) {
+                                                Log.i("BannerAdView", "Switching to Google Test Banner...")
+                                                container.post {
+                                                    loadAdIntoContainer(AdManager.TEST_BANNER_AD_UNIT_ID)
+                                                }
+                                            } else if (retryCount < 3) {
+                                                retryCount++
+                                                val delayMs = 4_000L * retryCount
+                                                container.postDelayed({
+                                                    if (container.isAttachedToWindow) {
+                                                        loadAdIntoContainer(unitId)
+                                                    }
+                                                }, delayMs)
+                                            } else {
+                                                isAdLoaded = false
+                                                adLoadFailed = true
+                                            }
+                                        }
                                     }
                                 }
+                                adViewRef = adView
+                                container.addView(adView)
+                                adView.loadAd(AdRequest.Builder().build())
+                            } catch (e: Throwable) {
+                                Log.w("BannerAdView", "Error loading banner: ${e.message}")
+                                adLoadFailed = true
                             }
                         }
-                        container.addView(adView)
-                        adView.loadAd(AdRequest.Builder().build())
-                    } catch (e: Throwable) {
-                        Log.w("BannerAdView", "Error loading banner: ${e.message}")
-                        adLoadFailed = true
-                    }
-                }
 
-                loadAdIntoContainer(effectiveAdUnit)
-                container
-            },
-            update = { /* dynamic updates handled via mode state */ },
-            modifier = Modifier.fillMaxWidth()
-        )
+                        loadAdIntoContainer(effectiveAdUnit)
+                        container
+                    },
+                    update = { /* keyed by effectiveAdUnit */ },
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        }
 
         // Subtle placeholder shown while banner is requesting or if offline
         if (!isAdLoaded && !adLoadFailed) {
             Text(
-                text = "Sponsored • Google Ads",
+                text = if (isTestAdsMode) "Loading Google Test Banner..." else "Sponsored • Google Ads",
                 fontSize = 11.sp,
                 fontWeight = FontWeight.Medium,
                 color = Color.Gray

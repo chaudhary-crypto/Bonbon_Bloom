@@ -296,56 +296,135 @@ private fun DrawScope.drawBaseCandy(type: CandyType, w: Float, h: Float, scale: 
 }
 
 /**
- * Draws animated crisp white Candy-Crush style rocket stripes!
+ * Draws unmistakable directional stripes + outward-pulsing rocket arrowheads
+ * strictly aligned with the blast axis:
+ * - isHorizontal = true  (RocketRow): Horizontal stripes + left/right (◀ ▶) arrows
+ * - isHorizontal = false (RocketCol): Vertical stripes   + up/down   (▲ ▼) arrows
  */
 private fun DrawScope.drawStripes(w: Float, h: Float, isHorizontal: Boolean, offsetFraction: Float) {
-    val stripeColor = Color.White.copy(alpha = 0.92f)
-    val stripeWidth = 4.5.dp.toPx()
+    val cx = w / 2f
+    val cy = h / 2f
+    val stripeColor = Color.White.copy(alpha = 0.88f)
+    val glowColor = Color(0xFFFFF59D).copy(alpha = 0.45f)
+    val stripeWidth = 3.2.dp.toPx()
+    val pulseShift = sin(offsetFraction * 2f * Math.PI.toFloat()) * (minOf(w, h) * 0.045f)
+    val arrowSize = minOf(w, h) * 0.16f
 
     if (isHorizontal) {
-        // Horizontal stripes
-        val step = h / 4f
-        for (i in 0..4) {
-            val y = (i * step + offsetFraction * step) % h
+        // Stationary horizontal stripes across the candy (clears horizontal row left <-> right)
+        val ys = listOf(h * 0.30f, h * 0.50f, h * 0.70f)
+        for (y in ys) {
+            drawLine(
+                color = glowColor,
+                start = Offset(w * 0.18f, y),
+                end = Offset(w * 0.82f, y),
+                strokeWidth = stripeWidth * 1.9f
+            )
             drawLine(
                 color = stripeColor,
-                start = Offset(w * 0.12f, y),
-                end = Offset(w * 0.88f, y),
+                start = Offset(w * 0.18f, y),
+                end = Offset(w * 0.82f, y),
                 strokeWidth = stripeWidth
             )
         }
+
+        // Left-pointing arrowhead (◀) pulsing outward to the left
+        val leftTipX = (w * 0.06f - kotlin.math.abs(pulseShift)).coerceAtLeast(1f)
+        val leftArrow = Path().apply {
+            moveTo(leftTipX, cy)
+            lineTo(leftTipX + arrowSize, cy - arrowSize * 0.85f)
+            lineTo(leftTipX + arrowSize, cy + arrowSize * 0.85f)
+            close()
+        }
+        drawPath(leftArrow, color = Color(0xFF1A1A2E).copy(alpha = 0.55f), style = Stroke(width = 2.dp.toPx()))
+        drawPath(leftArrow, color = Color.White)
+
+        // Right-pointing arrowhead (▶) pulsing outward to the right
+        val rightTipX = (w * 0.94f + kotlin.math.abs(pulseShift)).coerceAtMost(w - 1f)
+        val rightArrow = Path().apply {
+            moveTo(rightTipX, cy)
+            lineTo(rightTipX - arrowSize, cy - arrowSize * 0.85f)
+            lineTo(rightTipX - arrowSize, cy + arrowSize * 0.85f)
+            close()
+        }
+        drawPath(rightArrow, color = Color(0xFF1A1A2E).copy(alpha = 0.55f), style = Stroke(width = 2.dp.toPx()))
+        drawPath(rightArrow, color = Color.White)
     } else {
-        // Vertical stripes
-        val step = w / 4f
-        for (i in 0..4) {
-            val x = (i * step + offsetFraction * step) % w
+        // Stationary vertical stripes down the candy (clears vertical column up <-> down)
+        val xs = listOf(w * 0.30f, w * 0.50f, w * 0.70f)
+        for (x in xs) {
+            drawLine(
+                color = glowColor,
+                start = Offset(x, h * 0.18f),
+                end = Offset(x, h * 0.82f),
+                strokeWidth = stripeWidth * 1.9f
+            )
             drawLine(
                 color = stripeColor,
-                start = Offset(x, h * 0.12f),
-                end = Offset(x, h * 0.88f),
+                start = Offset(x, h * 0.18f),
+                end = Offset(x, h * 0.82f),
                 strokeWidth = stripeWidth
             )
         }
+
+        // Up-pointing arrowhead (▲) pulsing outward upward
+        val topTipY = (h * 0.06f - kotlin.math.abs(pulseShift)).coerceAtLeast(1f)
+        val upArrow = Path().apply {
+            moveTo(cx, topTipY)
+            lineTo(cx - arrowSize * 0.85f, topTipY + arrowSize)
+            lineTo(cx + arrowSize * 0.85f, topTipY + arrowSize)
+            close()
+        }
+        drawPath(upArrow, color = Color(0xFF1A1A2E).copy(alpha = 0.55f), style = Stroke(width = 2.dp.toPx()))
+        drawPath(upArrow, color = Color.White)
+
+        // Down-pointing arrowhead (▼) pulsing outward downward
+        val bottomTipY = (h * 0.94f + kotlin.math.abs(pulseShift)).coerceAtMost(h - 1f)
+        val downArrow = Path().apply {
+            moveTo(cx, bottomTipY)
+            lineTo(cx - arrowSize * 0.85f, bottomTipY - arrowSize)
+            lineTo(cx + arrowSize * 0.85f, bottomTipY - arrowSize)
+            close()
+        }
+        drawPath(downArrow, color = Color(0xFF1A1A2E).copy(alpha = 0.55f), style = Stroke(width = 2.dp.toPx()))
+        drawPath(downArrow, color = Color.White)
     }
 }
 
 /**
- * Draws Wrapped Candy (Bomb) wrapper ribbons and pulsating explosive corners!
+ * Draws Wrapped Candy (Bomb) wrapper ribbons and a pulsing golden explosive ring.
  */
 private fun DrawScope.drawWrappedCandyEffects(w: Float, h: Float, pulseScale: Float) {
+    val center = Offset(w / 2f, h / 2f)
     val ribbonColor = Color.White.copy(alpha = 0.95f)
-    val stroke = 3.5.dp.toPx()
+    val stroke = 3.dp.toPx()
+
+    // Pulsing explosive aura ring
+    drawCircle(
+        brush = Brush.radialGradient(
+            colors = listOf(
+                Color.Transparent,
+                Color(0xFFFFD54F).copy(alpha = 0.35f),
+                Color(0xFFFF6D00).copy(alpha = 0.72f)
+            ),
+            center = center,
+            radius = (minOf(w, h) * 0.48f) * pulseScale
+        ),
+        radius = (minOf(w, h) * 0.48f) * pulseScale,
+        center = center,
+        style = Stroke(width = 3.dp.toPx())
+    )
 
     // Outer wrapper twist ties
-    val twistLength = w * 0.24f
-    drawLine(ribbonColor, Offset(0f, 0f), Offset(twistLength, twistLength), strokeWidth = stroke)
-    drawLine(ribbonColor, Offset(w, 0f), Offset(w - twistLength, twistLength), strokeWidth = stroke)
-    drawLine(ribbonColor, Offset(0f, h), Offset(twistLength, h - twistLength), strokeWidth = stroke)
-    drawLine(ribbonColor, Offset(w, h), Offset(w - twistLength, h - twistLength), strokeWidth = stroke)
+    val twistLength = w * 0.22f
+    drawLine(ribbonColor, Offset(w * 0.06f, h * 0.06f), Offset(twistLength, twistLength), strokeWidth = stroke)
+    drawLine(ribbonColor, Offset(w * 0.94f, h * 0.06f), Offset(w - twistLength, twistLength), strokeWidth = stroke)
+    drawLine(ribbonColor, Offset(w * 0.06f, h * 0.94f), Offset(twistLength, h - twistLength), strokeWidth = stroke)
+    drawLine(ribbonColor, Offset(w * 0.94f, h * 0.94f), Offset(w - twistLength, h - twistLength), strokeWidth = stroke)
 
     // Glowing wrapper cross
-    drawLine(ribbonColor.copy(alpha = 0.6f), Offset(w / 2f, h * 0.12f), Offset(w / 2f, h * 0.88f), strokeWidth = stroke * 1.5f)
-    drawLine(ribbonColor.copy(alpha = 0.6f), Offset(w * 0.12f, h / 2f), Offset(w * 0.88f, h / 2f), strokeWidth = stroke * 1.5f)
+    drawLine(ribbonColor.copy(alpha = 0.65f), Offset(w / 2f, h * 0.14f), Offset(w / 2f, h * 0.86f), strokeWidth = stroke * 1.25f)
+    drawLine(ribbonColor.copy(alpha = 0.65f), Offset(w * 0.14f, h / 2f), Offset(w * 0.86f, h / 2f), strokeWidth = stroke * 1.25f)
 }
 
 /**

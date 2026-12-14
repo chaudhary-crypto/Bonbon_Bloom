@@ -46,11 +46,17 @@ class GameEngine {
     private val _particles = MutableStateFlow<List<Particle>>(emptyList())
     val particles: StateFlow<List<Particle>> = _particles.asStateFlow()
 
+    private val _blastEffects = MutableStateFlow<List<BlastEffect>>(emptyList())
+    val blastEffects: StateFlow<List<BlastEffect>> = _blastEffects.asStateFlow()
+
     private val _shakeIntensity = MutableStateFlow(0f)
     val shakeIntensity: StateFlow<Float> = _shakeIntensity.asStateFlow()
 
     private val _hintCandies = MutableStateFlow<List<GridPosition>>(emptyList())
     val hintCandies: StateFlow<List<GridPosition>> = _hintCandies.asStateFlow()
+
+    private val _suggestedMove = MutableStateFlow<Pair<GridPosition, GridPosition>?>(null)
+    val suggestedMove: StateFlow<Pair<GridPosition, GridPosition>?> = _suggestedMove.asStateFlow()
 
     private val _clearingPositions = MutableStateFlow<Set<GridPosition>>(emptySet())
     val clearingPositions: StateFlow<Set<GridPosition>> = _clearingPositions.asStateFlow()
@@ -59,31 +65,136 @@ class GameEngine {
     val activeBooster: StateFlow<BoosterType> = _activeBooster.asStateFlow()
 
     private var candyIdCounter = 0
+    private var effectIdCounter = 0L
     private val engineScope = CoroutineScope(Dispatchers.Default + SupervisorJob())
     private var lastStateChangeTimestamp: Long = System.currentTimeMillis()
     private var width = 8
     private var height = 8
     private var comboCount = 0
     private var hintJob: Job? = null
+    private var activeTightDropBias: Float = 0f
+    private var activeFairEasyDeltaPercent: Float = 0f
+    private var preMoveObjectiveUnits: Int = 0
 
-    fun loadLevel(levelId: Int) {
-        val config = LevelCatalog.getLevel(levelId)
+    private var lastBoardSeed: Long = 0L
+
+    fun loadLevel(
+        levelId: Int,
+        bonusMoves: Int = 0,
+        seedStarterStriped: Boolean = false,
+        difficultyProfile: DynamicDifficultyProfile? = null,
+        fairAdjustment: com.example.intelligence.FairDifficultyAdjustment? = null,
+        preferMatch4Recovery: Boolean = false
+    ) {
+        val baseConfig = LevelCatalog.getLevel(levelId)
+        val adaptiveConfig = if (difficultyProfile != null) {
+            AdaptiveDifficultyDirector.applyDifficultyToLevelConfig(baseConfig, difficultyProfile)
+        } else {
+            baseConfig
+        }
+        val config = if (fairAdjustment != null && fairAdjustment.extraMoves > 0) {
+            com.example.intelligence.FairDifficultyManager().applyMoveAllowance(adaptiveConfig, fairAdjustment)
+        } else {
+            adaptiveConfig
+        }
+        activeTightDropBias = difficultyProfile?.tightDropBias?.coerceIn(0f, 0.45f) ?: 0f
+        activeFairEasyDeltaPercent = fairAdjustment?.easyMatchDeltaPercent?.coerceIn(-0.10f, 0.15f) ?: 0f
         _currentLevel.value = config
         width = 8
         height = 10
-        _movesLeft.value = config.maxMoves
+        val extraBonus = if (difficultyProfile != null) 0 else bonusMoves.coerceAtLeast(0)
+        _movesLeft.value = (config.maxMoves + extraBonus).coerceAtLeast(1)
         _score.value = 0
         _objectiveProgress.value = 0
+        preMoveObjectiveUnits = 0
         _gameState.value = GameState.Idle
         _comboBadges.value = emptyList()
         _floatingScores.value = emptyList()
         _particles.value = emptyList()
+        _blastEffects.value = emptyList()
+        _clearingPositions.value = emptySet()
         _activeBooster.value = BoosterType.None
 
-        // Instant deterministic O(N) board generation guaranteed to have 0 matches and zero lag
-        val initialBoard = createMatchFreeBoard(config)
+        // Pre-display board quality validation & predictive candidate evaluation
+        val genStartMs = System.currentTimeMillis()
+        val baseBoard = if (com.example.intelligence.SmartGameIntelligenceEngine.isBoardValidationEnabled()) {
+            val seed = (levelId.toLong() * 1_000_003L) xor System.nanoTime()
+            val generated = com.example.intelligence.BoardQualityValidator.generateValidatedBoard(
+                config = config,
+                rows = height,
+                cols = width,
+                baseSeed = seed,
+                easyMatchDeltaPercent = activeFairEasyDeltaPercent,
+                preferMatch4Opportunity = preferMatch4Recovery,
+                recentPatternHashes = com.example.intelligence.SmartGameIntelligenceEngine.getRecentBoardPatternHashes(),
+                nextCandyId = { ++candyIdCounter }
+            )
+            lastBoardSeed = generated.validation.boardSeed
+            com.example.intelligence.SmartGameIntelligenceEngine.recordBoardGenerated(
+                validation = generated.validation,
+                elapsedMs = System.currentTimeMillis() - genStartMs,
+                match4Requested = preferMatch4Recovery
+            )
+            generated.board
+        } else {
+            createMatchFreeBoard(config)
+        }
+
+        val shouldSeedStriped = seedStarterStriped || (difficultyProfile?.seedStarterStriped == true)
+        val initialBoard = if (shouldSeedStriped) {
+            injectStarterStripedCandy(baseBoard)
+        } else {
+            baseBoard
+        }
         _board.value = initialBoard
+        com.example.intelligence.SmartGameIntelligenceEngine.updateBoardTacticalTelemetry(initialBoard, config)
+        _suggestedMove.value = findBestMove(initialBoard, config, preferSpecial = shouldSeedStriped)
         resetHintTimer()
+    }
+
+    /**
+     * Read-only validation of the active board for developer telemetry (never mutates displayed board).
+     */
+    fun validateActiveBoard(): com.example.intelligence.BoardValidationResult {
+        return com.example.intelligence.BoardQualityValidator.validateBoard(
+            board = _board.value,
+            config = _currentLevel.value,
+            boardSeed = lastBoardSeed
+        )
+    }
+
+    private fun injectStarterStripedCandy(board: List<List<Cell>>): List<List<Cell>> {
+        val mutable = board.map { it.toMutableList() }
+        val preferredCoords = listOf(
+            GridPosition(height / 2, width / 2),
+            GridPosition(height / 2, width / 2 - 1),
+            GridPosition(height / 2 - 1, width / 2),
+            GridPosition(3, 3),
+            GridPosition(4, 4),
+            GridPosition(5, 3)
+        )
+        val target = preferredCoords.firstOrNull { pos ->
+            pos.row in 0 until height &&
+                pos.col in 0 until width &&
+                mutable[pos.row][pos.col].obstacle == ObstacleType.None &&
+                mutable[pos.row][pos.col].candy != null
+        } ?: (0 until height).flatMap { r ->
+            (0 until width).map { c -> GridPosition(r, c) }
+        }.firstOrNull { pos ->
+            mutable[pos.row][pos.col].obstacle == ObstacleType.None &&
+                mutable[pos.row][pos.col].candy != null
+        }
+
+        if (target != null) {
+            val cell = mutable[target.row][target.col]
+            val candy = cell.candy
+            if (candy != null) {
+                mutable[target.row][target.col] = cell.copy(
+                    candy = candy.copy(specialType = SpecialType.RocketRow)
+                )
+            }
+        }
+        return mutable.map { it.toList() }
     }
 
     fun setGameState(state: GameState) {
@@ -201,27 +312,6 @@ class GameEngine {
         return resultBoard
     }
 
-    private fun generateRandomCandy(allowRainbow: Boolean = false): Candy {
-        val standardTypes = listOf(
-            CandyType.Strawberry,
-            CandyType.Lemon,
-            CandyType.Blueberry,
-            CandyType.Grape,
-            CandyType.Orange,
-            CandyType.Mint
-        )
-        val selectedType = if (allowRainbow && Random.nextInt(100) < 2) {
-            CandyType.RainbowBomb
-        } else {
-            standardTypes[Random.nextInt(standardTypes.size)]
-        }
-        return Candy(
-            id = ++candyIdCounter,
-            type = selectedType,
-            specialType = if (selectedType == CandyType.RainbowBomb) SpecialType.Rainbow else SpecialType.None
-        )
-    }
-
     fun setActiveBooster(booster: BoosterType) {
         if (_activeBooster.value == booster) {
             _activeBooster.value = BoosterType.None
@@ -313,13 +403,15 @@ class GameEngine {
             // Clear cross pattern across entire board
             val midR = height / 2
             val midC = width / 2
+            spawnBlastEffect(BlastEffectType.RainbowWave, midR, midC, Color(0xFFFF4081))
+            spawnBlastEffect(BlastEffectType.MegaCrossBeam, midR, midC, Color(0xFF00E5FF))
             for (c in 0 until width) {
                 damageCell(b, GridPosition(midR, c), isDirectMatch = true)
-                spawnParticles(midR, c, Color(0xFF00E5FF), 15)
+                spawnParticles(midR, c, Color(0xFF00E5FF), 10)
             }
             for (r in 0 until height) {
                 damageCell(b, GridPosition(r, midC), isDirectMatch = true)
-                spawnParticles(r, midC, Color(0xFFFF4081), 15)
+                spawnParticles(r, midC, Color(0xFFFF4081), 10)
             }
 
             spawnFloatingScore(midR, midC, "+5000 🌌 COSMIC BLAST!", Color(0xFFFFD700))
@@ -338,7 +430,7 @@ class GameEngine {
             triggerScreenShake(8f)
 
             val b = _board.value.map { it.toMutableList() }.toMutableList()
-            val cell = b[pos.row][pos.col]
+            spawnBlastEffect(BlastEffectType.BombBoom, pos.row, pos.col, Color(0xFFFFD700))
             damageCell(b, pos, isDirectMatch = true)
             spawnParticles(pos.row, pos.col, Color(0xFFFFD700), 25)
             spawnFloatingScore(pos.row, pos.col, "+500 🔨", Color(0xFFFFD700))
@@ -355,27 +447,19 @@ class GameEngine {
             lastStateChangeTimestamp = System.currentTimeMillis()
             _gameState.value = GameState.SpecialAction
             SoundManager.playBooster()
-            val b = _board.value.map { it.toMutableList() }.toMutableList()
-
-            val existingCandies = mutableListOf<Candy>()
-            for (r in 0 until height) {
-                for (c in 0 until width) {
-                    if (b[r][c].obstacle != ObstacleType.Chocolate && b[r][c].candy != null) {
-                        existingCandies.add(b[r][c].candy!!)
-                    }
-                }
-            }
-            existingCandies.shuffle()
-
-            var idx = 0
-            for (r in 0 until height) {
-                for (c in 0 until width) {
-                    if (b[r][c].obstacle != ObstacleType.Chocolate && b[r][c].candy != null) {
-                        b[r][c] = b[r][c].copy(candy = existingCandies[idx++])
-                    }
-                }
-            }
-            _board.value = b.map { it.toList() }
+            val currentSnapshot = _board.value
+            val optimized = com.example.intelligence.SmartShuffleOptimizer.optimizeShuffle(
+                board = currentSnapshot,
+                level = _currentLevel.value,
+                seed = System.nanoTime() + attemptCount * 31L,
+                nextCandyId = { ++candyIdCounter }
+            )
+            val b = optimized.board.map { it.toMutableList() }.toMutableList()
+            _board.value = optimized.board
+            com.example.intelligence.SmartGameIntelligenceEngine.updateBoardTacticalTelemetry(
+                board = optimized.board,
+                level = _currentLevel.value
+            )
             delay(250)
             val matches = findMatchGroups(b)
             if (matches.isNotEmpty()) {
@@ -426,6 +510,27 @@ class GameEngine {
         }
     }
 
+    /**
+     * Clutch-save continuation from a Rewarded Ad: awards extra moves and optionally converts
+     * an active board candy into a Striped Line Blast so the player feels a thrilling comeback!
+     */
+    fun grantClutchSaveFromAd(extraMoves: Int = 5, injectStripedBonus: Boolean = true) {
+        SoundManager.playBooster()
+        _movesLeft.value += extraMoves.coerceAtLeast(1)
+        if (injectStripedBonus && _board.value.isNotEmpty()) {
+            val updated = injectStarterStripedCandy(_board.value)
+            _board.value = updated
+            spawnParticles(height / 2, width / 2, Color(0xFFFFD54F), 18)
+            showComboBadge("CLUTCH SAVE! +$extraMoves MOVES & STRIPED ⚡", Color(0xFF00E5FF))
+        } else {
+            showComboBadge("+$extraMoves FREE MOVES! ✨", Color(0xFF00E676))
+        }
+        if (_gameState.value == GameState.GameOver) {
+            _gameState.value = GameState.Idle
+        }
+        resetHintTimer()
+    }
+
     fun swapCandies(pos1: GridPosition, pos2: GridPosition) {
         val now = System.currentTimeMillis()
         if (_gameState.value != GameState.Idle) {
@@ -467,6 +572,8 @@ class GameEngine {
                     _board.value = b.map { it.toList() }
                     delay(160)
 
+                    preMoveObjectiveUnits = currentObjectiveUnits()
+
                     // Check Special Combinations
                     val isSpecialCombo = handleSpecialCombos(b, pos1, pos2, c1, c2)
                     if (isSpecialCombo) {
@@ -494,6 +601,11 @@ class GameEngine {
                     throw e
                 } catch (e: Exception) {
                     android.util.Log.e("GameEngine", "Error during swap", e)
+                    com.example.monitoring.SentryCrashReporter.captureException(
+                        throwable = e,
+                        subsystem = "game_engine_swap",
+                        extras = mapOf("level_id" to _currentLevel.value.id, "moves_left" to _movesLeft.value)
+                    )
                     checkGameOutcome()
                 } finally {
                     lastStateChangeTimestamp = System.currentTimeMillis()
@@ -501,6 +613,11 @@ class GameEngine {
             }
         } catch (e: Exception) {
             android.util.Log.e("GameEngine", "Error validating swap", e)
+            com.example.monitoring.SentryCrashReporter.captureException(
+                throwable = e,
+                subsystem = "game_engine_swap_validate",
+                extras = mapOf("level_id" to _currentLevel.value.id)
+            )
             checkGameOutcome()
         }
     }
@@ -538,6 +655,8 @@ class GameEngine {
                 SoundManager.playRainbowBlast()
                 triggerScreenShake(20f)
                 showComboBadge("SUPER RAINBOW WIPEOUT! 🌈", Color(0xFFFF4081))
+                spawnBlastEffect(BlastEffectType.RainbowWave, pos2.row, pos2.col, Color(0xFFFF4081))
+                spawnBlastEffect(BlastEffectType.MegaBoom, pos2.row, pos2.col, Color(0xFFFFD54F))
 
                 val allPositions = (0 until height).flatMap { r -> (0 until width).map { c -> GridPosition(r, c) } }.toSet()
                 _clearingPositions.value = allPositions
@@ -548,9 +667,10 @@ class GameEngine {
                         spawnParticles(r, c, Color(0xFFFFEB3B), 6)
                     }
                 }
-                delay(220) // Removal animation duration
+                delay(240) // Removal animation duration
 
                 for (pos in allPositions) {
+                    board[pos.row][pos.col].candy?.let { checkObjectiveOnCandyCleared(it.type) }
                     damageCell(board, pos, isDirectMatch = true)
                 }
                 _clearingPositions.value = emptySet()
@@ -570,6 +690,7 @@ class GameEngine {
                 SoundManager.playRainbowBlast()
                 triggerScreenShake(14f)
                 showComboBadge("RAINBOW ROCKET STRIKE! 🚀", Color(0xFF00E5FF))
+                spawnBlastEffect(BlastEffectType.RainbowWave, pos2.row, pos2.col, Color(0xFF00E5FF))
 
                 // Transform
                 for (r in 0 until height) {
@@ -584,12 +705,12 @@ class GameEngine {
                 board[pos1.row][pos1.col] = board[pos1.row][pos1.col].copy(candy = null)
                 board[pos2.row][pos2.col] = board[pos2.row][pos2.col].copy(candy = null)
                 _board.value = board.map { it.toList() }
-                delay(300)
+                delay(280)
 
-                // Detonate all transformed rockets
+                // Detonate all transformed rockets with animated beams
                 detonateAllRockets(board)
                 _board.value = board.map { it.toList() }
-                delay(350)
+                delay(320)
                 _movesLeft.value = (_movesLeft.value - 1).coerceAtLeast(0)
                 applyCascadesAndRefill(board)
                 return true
@@ -603,6 +724,7 @@ class GameEngine {
                 SoundManager.playRainbowBlast()
                 triggerScreenShake(16f)
                 showComboBadge("RAINBOW BOMBS AWAY! 💣", Color(0xFFFF5252))
+                spawnBlastEffect(BlastEffectType.RainbowWave, pos2.row, pos2.col, Color(0xFFFF5252))
 
                 for (r in 0 until height) {
                     for (c in 0 until width) {
@@ -614,11 +736,11 @@ class GameEngine {
                 board[pos1.row][pos1.col] = board[pos1.row][pos1.col].copy(candy = null)
                 board[pos2.row][pos2.col] = board[pos2.row][pos2.col].copy(candy = null)
                 _board.value = board.map { it.toList() }
-                delay(300)
+                delay(280)
 
                 detonateAllBombs(board)
                 _board.value = board.map { it.toList() }
-                delay(350)
+                delay(320)
                 _movesLeft.value = (_movesLeft.value - 1).coerceAtLeast(0)
                 applyCascadesAndRefill(board)
                 return true
@@ -630,6 +752,7 @@ class GameEngine {
                 _gameState.value = GameState.SpecialAction
                 SoundManager.playRainbowBlast()
                 triggerScreenShake(10f)
+                spawnBlastEffect(BlastEffectType.RainbowWave, pos2.row, pos2.col, getColorForCandy(normalCandy.type))
 
                 val wipePositions = mutableSetOf<GridPosition>()
                 for (r in 0 until height) {
@@ -642,20 +765,23 @@ class GameEngine {
                 wipePositions.add(pos1)
                 wipePositions.add(pos2)
 
-                _clearingPositions.value = wipePositions
+                val allTargets = expandChainReactions(board, wipePositions, alreadyDetonated = setOf(pos1, pos2))
+                _clearingPositions.value = allTargets
                 _board.value = board.map { it.toList() }
 
-                for (p in wipePositions) {
-                    spawnParticles(p.row, p.col, getColorForCandy(normalCandy.type), 8)
+                for (p in allTargets) {
+                    val col = board[p.row][p.col].candy?.let { getColorForCandy(it.type) } ?: getColorForCandy(normalCandy.type)
+                    spawnParticles(p.row, p.col, col, 8)
                 }
                 delay(220) // Play removal animation!
 
-                for (p in wipePositions) {
+                for (p in allTargets) {
+                    board[p.row][p.col].candy?.let { checkObjectiveOnCandyCleared(it.type) }
                     damageCell(board, p, isDirectMatch = true)
                 }
                 _clearingPositions.value = emptySet()
 
-                val pts = (wipePositions.size - 2).coerceAtLeast(0) * 120 + 500
+                val pts = (allTargets.size - 2).coerceAtLeast(0) * 120 + 500
                 _score.value += pts
                 spawnFloatingScore(pos2.row, pos2.col, "+$pts 🌈", Color(0xFFFF4081))
                 _board.value = board.map { it.toList() }
@@ -675,113 +801,127 @@ class GameEngine {
                 showComboBadge("MEGA CROSS BLAST! 🚀💣", Color(0xFFFF9100))
 
                 val center = pos2
+                spawnBlastEffect(BlastEffectType.MegaCrossBeam, center.row, center.col, Color(0xFFFF9100))
+
+                val seed = mutableSetOf(pos1, pos2)
                 for (dr in -1..1) {
                     val r = center.row + dr
                     if (r in 0 until height) {
-                        for (c in 0 until width) damageCell(board, GridPosition(r, c), isDirectMatch = true)
+                        for (c in 0 until width) seed.add(GridPosition(r, c))
                     }
                 }
                 for (dc in -1..1) {
                     val c = center.col + dc
                     if (c in 0 until width) {
-                        for (r in 0 until height) damageCell(board, GridPosition(r, c), isDirectMatch = true)
+                        for (r in 0 until height) seed.add(GridPosition(r, c))
                     }
                 }
-                _score.value += 3000
-                _board.value = board.map { it.toList() }
-                delay(350)
+
+                val targets = expandChainReactions(board, seed, alreadyDetonated = setOf(pos1, pos2))
+                executeSpecialBlastClear(board, targets, Color(0xFFFF9100), 3000, center, "+3000 🚀💣")
                 _movesLeft.value = (_movesLeft.value - 1).coerceAtLeast(0)
                 applyCascadesAndRefill(board)
                 return true
             }
 
-            // Rocket + Rocket: Clears row AND column
+            // Rocket + Rocket: Clears row AND column with animated cross beam
             isRocket1 && isRocket2 -> {
                 _gameState.value = GameState.SpecialAction
                 SoundManager.playRocketBlast()
                 triggerScreenShake(12f)
                 showComboBadge("CROSS BEAM! 🚀", Color(0xFF00E5FF))
 
-                for (c in 0 until width) damageCell(board, GridPosition(pos2.row, c), isDirectMatch = true)
-                for (r in 0 until height) damageCell(board, GridPosition(r, pos2.col), isDirectMatch = true)
+                val center = pos2
+                spawnBlastEffect(BlastEffectType.CrossBeam, center.row, center.col, Color(0xFF00E5FF))
 
-                _score.value += 1800
-                _board.value = board.map { it.toList() }
-                delay(300)
+                val seed = mutableSetOf(pos1, pos2)
+                for (c in 0 until width) seed.add(GridPosition(center.row, c))
+                for (r in 0 until height) seed.add(GridPosition(r, center.col))
+
+                val targets = expandChainReactions(board, seed, alreadyDetonated = setOf(pos1, pos2))
+                executeSpecialBlastClear(board, targets, Color(0xFF00E5FF), 1800, center, "+1800 ⚡")
                 _movesLeft.value = (_movesLeft.value - 1).coerceAtLeast(0)
                 applyCascadesAndRefill(board)
                 return true
             }
 
-            // Bomb + Bomb: 5x5 massive explosion!
+            // Bomb + Bomb: 5x5 massive boom explosion!
             isBomb1 && isBomb2 -> {
                 _gameState.value = GameState.SpecialAction
                 SoundManager.playBombExplosion()
-                triggerScreenShake(16f)
-                showComboBadge("MASSIVE BLAST! 💣💣", Color(0xFFFF1744))
-                _gameState.value = GameState.SpecialAction
-                SoundManager.playBombExplosion()
-                triggerScreenShake(16f)
-                showComboBadge("MASSIVE BLAST! 💣💣", Color(0xFFFF1744))
+                triggerScreenShake(18f)
+                showComboBadge("MASSIVE BOOM! 💣💣", Color(0xFFFF1744))
 
-                for (r in (pos2.row - 2)..(pos2.row + 2)) {
-                    for (c in (pos2.col - 2)..(pos2.col + 2)) {
+                val center = pos2
+                spawnBlastEffect(BlastEffectType.MegaBoom, center.row, center.col, Color(0xFFFF3D00))
+
+                val seed = mutableSetOf(pos1, pos2)
+                for (r in (center.row - 2)..(center.row + 2)) {
+                    for (c in (center.col - 2)..(center.col + 2)) {
                         if (r in 0 until height && c in 0 until width) {
-                            damageCell(board, GridPosition(r, c), isDirectMatch = true)
+                            seed.add(GridPosition(r, c))
                         }
                     }
                 }
-                _score.value += 2500
-                _board.value = board.map { it.toList() }
-                delay(350)
+
+                val targets = expandChainReactions(board, seed, alreadyDetonated = setOf(pos1, pos2))
+                executeSpecialBlastClear(board, targets, Color(0xFFFF3D00), 2500, center, "+2500 💥")
                 _movesLeft.value = (_movesLeft.value - 1).coerceAtLeast(0)
                 applyCascadesAndRefill(board)
                 return true
             }
 
-            // Single Rocket swapped with normal candy: Detonates rocket across row or column!
+            // Single Rocket swapped with normal candy: Detonates strictly along its stripe direction!
             isRocket1 || isRocket2 -> {
                 _gameState.value = GameState.SpecialAction
                 SoundManager.playRocketBlast()
                 triggerScreenShake(10f)
-                val isR1 = isRocket1
-                val rocket = if (isR1) c1 else c2
-                val targetPos = if (isR1) pos2 else pos1
+                val rocket = if (isRocket1) c1 else c2
+                // After visual swap, c1 sits at pos2 and c2 sits at pos1
+                val targetPos = if (isRocket1) pos2 else pos1
+                val beamColor = getColorForCandy(rocket.type).takeIf { it != Color.Transparent } ?: Color(0xFF00E5FF)
 
-                if (rocket.specialType == SpecialType.RocketRow) {
-                    for (c in 0 until width) damageCell(board, GridPosition(targetPos.row, c), isDirectMatch = true)
+                val seed = computeRocketTargets(rocket.specialType, targetPos, height, width).toMutableSet()
+                seed.add(targetPos)
+
+                val effectType = if (rocket.specialType == SpecialType.RocketRow) {
+                    BlastEffectType.RowBeam
                 } else {
-                    for (r in 0 until height) damageCell(board, GridPosition(r, targetPos.col), isDirectMatch = true)
+                    BlastEffectType.ColBeam
                 }
+                spawnBlastEffect(effectType, targetPos.row, targetPos.col, beamColor)
 
-                _score.value += 1000
-                _board.value = board.map { it.toList() }
-                delay(280)
+                val targets = expandChainReactions(board, seed, alreadyDetonated = setOf(targetPos))
+                executeSpecialBlastClear(board, targets, beamColor, 1000, targetPos, "+1000 ⚡")
                 _movesLeft.value = (_movesLeft.value - 1).coerceAtLeast(0)
                 applyCascadesAndRefill(board)
                 return true
             }
 
-            // Single Bomb swapped with normal candy: Detonates 3x3 explosive blast!
+            // Single Bomb swapped with normal candy: Detonates 3x3 explosive boom!
             isBomb1 || isBomb2 -> {
                 _gameState.value = GameState.SpecialAction
                 SoundManager.playBombExplosion()
-                triggerScreenShake(12f)
+                triggerScreenShake(13f)
+                val bomb = if (isBomb1) c1 else c2
                 val bombPos = if (isBomb1) pos2 else pos1
+                val boomColor = getColorForCandy(bomb.type).takeIf { it != Color.Transparent } ?: Color(0xFFFF6D00)
 
+                spawnBlastEffect(BlastEffectType.BombBoom, bombPos.row, bombPos.col, boomColor)
+
+                val seed = mutableSetOf<GridPosition>()
                 for (dr in -1..1) {
                     for (dc in -1..1) {
                         val nr = bombPos.row + dr
                         val nc = bombPos.col + dc
                         if (nr in 0 until height && nc in 0 until width) {
-                            damageCell(board, GridPosition(nr, nc), isDirectMatch = true)
+                            seed.add(GridPosition(nr, nc))
                         }
                     }
                 }
 
-                _score.value += 1200
-                _board.value = board.map { it.toList() }
-                delay(300)
+                val targets = expandChainReactions(board, seed, alreadyDetonated = setOf(bombPos))
+                executeSpecialBlastClear(board, targets, boomColor, 1200, bombPos, "+1200 💥")
                 _movesLeft.value = (_movesLeft.value - 1).coerceAtLeast(0)
                 applyCascadesAndRefill(board)
                 return true
@@ -790,42 +930,137 @@ class GameEngine {
         return false
     }
 
+    private suspend fun executeSpecialBlastClear(
+        board: List<MutableList<Cell>>,
+        targets: Set<GridPosition>,
+        particleColor: Color,
+        bonusPoints: Int,
+        scorePos: GridPosition,
+        scoreLabel: String
+    ) {
+        _clearingPositions.value = targets
+        _board.value = board.map { it.toList() }
+
+        for (pos in targets) {
+            val c = board[pos.row][pos.col].candy
+            val color = c?.let { getColorForCandy(it.type) } ?: particleColor
+            spawnParticles(pos.row, pos.col, color, 8)
+            if (c != null) checkObjectiveOnCandyCleared(c.type)
+        }
+
+        delay(240)
+
+        for (pos in targets) {
+            damageCell(board, pos, isDirectMatch = true)
+        }
+        for (pos in targets) {
+            damageAdjacentObstacles(board, pos)
+        }
+
+        _clearingPositions.value = emptySet()
+        _score.value += bonusPoints
+        spawnFloatingScore(scorePos.row, scorePos.col, scoreLabel, particleColor)
+        _board.value = board.map { it.toList() }
+        delay(80)
+    }
+
+    private fun expandChainReactions(
+        board: List<MutableList<Cell>>,
+        initialTargets: Set<GridPosition>,
+        alreadyDetonated: Set<GridPosition> = emptySet()
+    ): Set<GridPosition> {
+        val result = initialTargets.toMutableSet()
+        val queue = ArrayDeque(initialTargets)
+        val visited = alreadyDetonated.toMutableSet()
+
+        while (queue.isNotEmpty()) {
+            val pos = queue.removeFirst()
+            if (!visited.add(pos)) continue
+            val candy = board[pos.row][pos.col].candy ?: continue
+            val candyColor = getColorForCandy(candy.type).takeIf { it != Color.Transparent } ?: Color(0xFFFFD54F)
+            when (candy.specialType) {
+                SpecialType.RocketRow -> {
+                    SoundManager.playRocketBlast()
+                    spawnBlastEffect(BlastEffectType.RowBeam, pos.row, pos.col, candyColor)
+                    for (p in computeRocketTargets(SpecialType.RocketRow, pos, height, width)) {
+                        result.add(p)
+                        if (!visited.contains(p)) queue.add(p)
+                    }
+                }
+                SpecialType.RocketCol -> {
+                    SoundManager.playRocketBlast()
+                    spawnBlastEffect(BlastEffectType.ColBeam, pos.row, pos.col, candyColor)
+                    for (p in computeRocketTargets(SpecialType.RocketCol, pos, height, width)) {
+                        result.add(p)
+                        if (!visited.contains(p)) queue.add(p)
+                    }
+                }
+                SpecialType.Bomb -> {
+                    SoundManager.playBombExplosion()
+                    spawnBlastEffect(BlastEffectType.BombBoom, pos.row, pos.col, candyColor)
+                    for (dr in -1..1) {
+                        for (dc in -1..1) {
+                            val nr = pos.row + dr
+                            val nc = pos.col + dc
+                            if (nr in 0 until height && nc in 0 until width) {
+                                val p = GridPosition(nr, nc)
+                                result.add(p)
+                                if (!visited.contains(p)) queue.add(p)
+                            }
+                        }
+                    }
+                }
+                else -> {}
+            }
+        }
+        return result
+    }
+
     private fun detonateAllRockets(board: List<MutableList<Cell>>) {
         SoundManager.playRocketBlast()
-        val rockets = mutableListOf<Triple<Int, Int, SpecialType>>()
+        val rockets = mutableListOf<Triple<Int, Int, Candy>>()
         for (r in 0 until height) {
             for (c in 0 until width) {
-                val s = board[r][c].candy?.specialType
+                val candy = board[r][c].candy
+                val s = candy?.specialType
                 if (s == SpecialType.RocketRow || s == SpecialType.RocketCol) {
-                    rockets.add(Triple(r, c, s))
+                    rockets.add(Triple(r, c, candy))
                 }
             }
         }
-        for ((r, c, s) in rockets) {
-            if (s == SpecialType.RocketRow) {
-                for (col in 0 until width) damageCell(board, GridPosition(r, col), isDirectMatch = true)
-            } else {
-                for (row in 0 until height) damageCell(board, GridPosition(row, c), isDirectMatch = true)
+        for ((r, c, candy) in rockets) {
+            val beamColor = getColorForCandy(candy.type).takeIf { it != Color.Transparent } ?: Color(0xFF00E5FF)
+            val effectType = if (candy.specialType == SpecialType.RocketRow) BlastEffectType.RowBeam else BlastEffectType.ColBeam
+            spawnBlastEffect(effectType, r, c, beamColor)
+            for (p in computeRocketTargets(candy.specialType, GridPosition(r, c), height, width)) {
+                board[p.row][p.col].candy?.let { checkObjectiveOnCandyCleared(it.type) }
+                spawnParticles(p.row, p.col, beamColor, 5)
+                damageCell(board, p, isDirectMatch = true)
             }
         }
     }
 
     private fun detonateAllBombs(board: List<MutableList<Cell>>) {
         SoundManager.playBombExplosion()
-        val bombs = mutableListOf<Pair<Int, Int>>()
+        val bombs = mutableListOf<Triple<Int, Int, Candy>>()
         for (r in 0 until height) {
             for (c in 0 until width) {
-                if (board[r][c].candy?.specialType == SpecialType.Bomb) {
-                    bombs.add(Pair(r, c))
+                val candy = board[r][c].candy
+                if (candy?.specialType == SpecialType.Bomb) {
+                    bombs.add(Triple(r, c, candy))
                 }
             }
         }
-        for ((r, c) in bombs) {
+        for ((r, c, candy) in bombs) {
+            val boomColor = getColorForCandy(candy.type).takeIf { it != Color.Transparent } ?: Color(0xFFFF5252)
+            spawnBlastEffect(BlastEffectType.BombBoom, r, c, boomColor)
             for (dr in -1..1) {
                 for (dc in -1..1) {
                     val nr = r + dr
                     val nc = c + dc
                     if (nr in 0 until height && nc in 0 until width) {
+                        board[nr][nc].candy?.let { checkObjectiveOnCandyCleared(it.type) }
+                        spawnParticles(nr, nc, boomColor, 6)
                         damageCell(board, GridPosition(nr, nc), isDirectMatch = true)
                     }
                 }
@@ -846,15 +1081,17 @@ class GameEngine {
         if (comboCount >= 2) {
             SoundManager.playComboFanfare(comboCount)
             val comboText = when (comboCount) {
-                2 -> "Sweet! 🍬"
-                3 -> "Tasty! 🍭"
-                4 -> "Delicious! ✨"
-                else -> "CANDY CUSH COMBO! 🔥"
+                2 -> "SWEET! ✨"
+                3 -> "DELICIOUS! 🍬"
+                4 -> "SUGAR RUSH! 🍭"
+                5 -> "DIVINE! 🌟"
+                else -> "UNSTOPPABLE! 🔥"
             }
             val comboColor = when (comboCount) {
                 2 -> Color(0xFFFF4081)
                 3 -> Color(0xFFFF9100)
                 4 -> Color(0xFFE040FB)
+                5 -> Color(0xFF00E5FF)
                 else -> Color(0xFFFFD700)
             }
             showComboBadge(comboText, comboColor)
@@ -894,50 +1131,9 @@ class GameEngine {
             }
         }
 
-        // Trigger existing special candies being cleared in this match!
-        val extraPositions = mutableSetOf<GridPosition>()
-        val queue = ArrayDeque(positionsToClear)
-        val visited = mutableSetOf<GridPosition>()
-
-        while (queue.isNotEmpty()) {
-            val pos = queue.removeFirst()
-            if (!visited.add(pos)) continue
-            val special = board[pos.row][pos.col].candy?.specialType
-            when (special) {
-                SpecialType.RocketRow -> {
-                    SoundManager.playRocketBlast()
-                    for (c in 0 until width) {
-                        val p = GridPosition(pos.row, c)
-                        extraPositions.add(p)
-                        if (!visited.contains(p)) queue.add(p)
-                    }
-                }
-                SpecialType.RocketCol -> {
-                    SoundManager.playRocketBlast()
-                    for (r in 0 until height) {
-                        val p = GridPosition(r, pos.col)
-                        extraPositions.add(p)
-                        if (!visited.contains(p)) queue.add(p)
-                    }
-                }
-                SpecialType.Bomb -> {
-                    SoundManager.playBombExplosion()
-                    for (dr in -1..1) {
-                        for (dc in -1..1) {
-                            val nr = pos.row + dr
-                            val nc = pos.col + dc
-                            if (nr in 0 until height && nc in 0 until width) {
-                                val p = GridPosition(nr, nc)
-                                extraPositions.add(p)
-                                if (!visited.contains(p)) queue.add(p)
-                            }
-                        }
-                    }
-                }
-                else -> {}
-            }
-        }
-        positionsToClear.addAll(extraPositions)
+        // Trigger existing special candies being cleared in this match with animated beams/booms!
+        val expandedPositions = expandChainReactions(board, positionsToClear)
+        positionsToClear.addAll(expandedPositions)
 
         // Apply score
         val matchScore = positionsToClear.size * 20 * comboCount
@@ -1010,7 +1206,11 @@ class GameEngine {
             if (nextMatches.isNotEmpty()) {
                 processMatches(board, nextMatches, pivotPos = nextMatches.first().positions.first(), cascadeDepth = cascadeDepth + 1)
             } else {
-                // Cascade finished! Check game outcome and deadlock
+                // Cascade finished! Record settled move momentum & tactical telemetry, then check outcome
+                reportSettledMoveToIntelligence(
+                    settledBoard = board.map { it.toList() },
+                    cascadeDepth = max(comboCount, cascadeDepth + 1)
+                )
                 checkGameOutcome()
                 if (_gameState.value == GameState.Idle) {
                     ensureValidMovesExist(board)
@@ -1019,10 +1219,52 @@ class GameEngine {
             }
         } catch (e: Exception) {
             android.util.Log.e("GameEngine", "Error during cascades", e)
+            com.example.monitoring.SentryCrashReporter.captureException(
+                throwable = e,
+                subsystem = "game_engine_cascade",
+                extras = mapOf("level_id" to _currentLevel.value.id, "cascade_depth" to cascadeDepth)
+            )
             checkGameOutcome()
         } finally {
             lastStateChangeTimestamp = System.currentTimeMillis()
         }
+    }
+
+    private fun currentObjectiveUnits(): Int {
+        return when (_currentLevel.value.objective) {
+            is LevelObjective.TargetScore -> _score.value
+            is LevelObjective.ClearAllJelly -> _objectiveProgress.value
+            is LevelObjective.CollectCandy -> _objectiveProgress.value
+        }
+    }
+
+    private fun totalObjectiveUnits(): Int {
+        return when (val obj = _currentLevel.value.objective) {
+            is LevelObjective.TargetScore -> obj.score.coerceAtLeast(1)
+            is LevelObjective.ClearAllJelly -> obj.total.coerceAtLeast(1)
+            is LevelObjective.CollectCandy -> obj.count.coerceAtLeast(1)
+        }
+    }
+
+    private fun reportSettledMoveToIntelligence(
+        settledBoard: List<List<Cell>>,
+        cascadeDepth: Int
+    ) {
+        val currentUnits = currentObjectiveUnits()
+        val totalUnits = totalObjectiveUnits()
+        val delta = (currentUnits - preMoveObjectiveUnits).coerceAtLeast(0)
+        preMoveObjectiveUnits = currentUnits
+        val remaining = (totalUnits - currentUnits).coerceAtLeast(0)
+        com.example.intelligence.SmartGameIntelligenceEngine.recordSettledMove(
+            board = settledBoard,
+            level = _currentLevel.value,
+            cascadeDepth = cascadeDepth,
+            objectiveDelta = delta,
+            remainingObjective = remaining,
+            movesLeft = _movesLeft.value,
+            totalLevelObjective = totalUnits,
+            maxMoves = _currentLevel.value.maxMoves
+        )
     }
 
     private fun checkObjectiveOnCandyCleared(type: CandyType) {
@@ -1096,10 +1338,33 @@ class GameEngine {
     }
 
     private fun refillBoard(board: List<MutableList<Cell>>) {
+        val level = _currentLevel.value
+        val rainbowChance = if (activeTightDropBias >= 0.30f) 1 else 2
         for (c in 0 until width) {
             for (r in 0 until height) {
                 if (board[r][c].obstacle != ObstacleType.Chocolate && board[r][c].obstacle != ObstacleType.Ice && board[r][c].candy == null) {
-                    board[r][c] = board[r][c].copy(candy = generateRandomCandy(allowRainbow = true))
+                    val spawnedCandy = if (Random.nextInt(100) < rainbowChance) {
+                        Candy(
+                            id = ++candyIdCounter,
+                            type = CandyType.RainbowBomb,
+                            specialType = SpecialType.Rainbow
+                        )
+                    } else {
+                        val balancedType = com.example.intelligence.DynamicColorDistributionBalancer.selectRefillCandyType(
+                            board = board,
+                            row = r,
+                            col = c,
+                            level = level,
+                            easyMatchDeltaPercent = activeFairEasyDeltaPercent,
+                            tightDropBias = activeTightDropBias
+                        )
+                        Candy(
+                            id = ++candyIdCounter,
+                            type = balancedType,
+                            specialType = SpecialType.None
+                        )
+                    }
+                    board[r][c] = board[r][c].copy(candy = spawnedCandy)
                 }
             }
         }
@@ -1184,25 +1449,35 @@ class GameEngine {
         return findMatchGroups(copy).isNotEmpty()
     }
 
+    internal fun findBestMove(
+        board: List<List<Cell>>,
+        level: LevelConfig = _currentLevel.value,
+        preferSpecial: Boolean = false
+    ): Pair<GridPosition, GridPosition>? {
+        return com.example.intelligence.SmartMoveHintAnalyzer
+            .findBestTacticalMove(board, level, preferSpecial)
+            ?.let { it.from to it.to }
+    }
+
     private fun resetHintTimer() {
         hintJob?.cancel()
         _hintCandies.value = emptyList()
+        val currentBoard = _board.value
+        val isClutch = _movesLeft.value in 1..3
+        val preferSpecial = isClutch || _currentLevel.value.id == 2
+        val smartMove = findBestMove(currentBoard, _currentLevel.value, preferSpecial = preferSpecial)
+        _suggestedMove.value = smartMove
+
         hintJob = engineScope.launch {
-            delay(4200) // 4.2 seconds of idle time triggers hint
+            // Adaptive hint timing driven by StuckPlayerDetector + CascadeComboMomentumEngine (1.5s..4.0s)
+            val delayMs = com.example.intelligence.SmartGameIntelligenceEngine.computeAdaptiveHintDelayMs(_movesLeft.value)
+            delay(delayMs)
             if (!isActive || _gameState.value != GameState.Idle) return@launch
 
-            val b = _board.value
-            for (r in 0 until height) {
-                for (c in 0 until width) {
-                    if (c < width - 1 && simulatedSwapProducesMatch(b, GridPosition(r, c), GridPosition(r, c + 1))) {
-                        _hintCandies.value = listOf(GridPosition(r, c), GridPosition(r, c + 1))
-                        return@launch
-                    }
-                    if (r < height - 1 && simulatedSwapProducesMatch(b, GridPosition(r, c), GridPosition(r + 1, c))) {
-                        _hintCandies.value = listOf(GridPosition(r, c), GridPosition(r + 1, c))
-                        return@launch
-                    }
-                }
+            val best = findBestMove(_board.value, _currentLevel.value, preferSpecial = true)
+            if (best != null) {
+                _suggestedMove.value = best
+                _hintCandies.value = listOf(best.first, best.second)
             }
         }
     }
@@ -1233,8 +1508,26 @@ class GameEngine {
         }
     }
 
+    private fun spawnBlastEffect(type: BlastEffectType, row: Int, col: Int, color: Color) {
+        val effect = BlastEffect(
+            id = ++effectIdCounter,
+            type = type,
+            row = row,
+            col = col,
+            color = color
+        )
+        _blastEffects.value = (_blastEffects.value + effect).takeLast(14)
+        engineScope.launch {
+            delay(480)
+            _blastEffects.value = _blastEffects.value.filter { it.id != effect.id }
+        }
+    }
+
     private fun spawnParticles(row: Int, col: Int, color: Color, count: Int) {
-        val newParticles = List(count) {
+        val scaledCount = com.example.util.DeviceCapability.scaleParticleCount(count)
+        if (scaledCount <= 0) return
+
+        val newParticles = List(scaledCount) {
             val angle = Random.nextFloat() * 2 * Math.PI.toFloat()
             val speed = Random.nextFloat() * 0.08f + 0.02f
             Particle(
@@ -1247,10 +1540,31 @@ class GameEngine {
                 size = Random.nextFloat() * 6f + 4f
             )
         }
-        _particles.value = _particles.value + newParticles
+        val cap = com.example.util.DeviceCapability.maxTotalParticles()
+        _particles.value = (_particles.value + newParticles).takeLast(cap)
         engineScope.launch {
             delay(400)
             _particles.value = emptyList()
+        }
+    }
+
+    companion object {
+        /**
+         * Returns the exact board cells cleared by a directional striped candy:
+         * - [SpecialType.RocketRow]: clears the horizontal row (left <-> right)
+         * - [SpecialType.RocketCol]: clears the vertical column (up <-> down)
+         */
+        fun computeRocketTargets(
+            specialType: SpecialType,
+            origin: GridPosition,
+            boardRows: Int,
+            boardCols: Int
+        ): List<GridPosition> {
+            return when (specialType) {
+                SpecialType.RocketRow -> (0 until boardCols).map { c -> GridPosition(origin.row, c) }
+                SpecialType.RocketCol -> (0 until boardRows).map { r -> GridPosition(r, origin.col) }
+                else -> emptyList()
+            }
         }
     }
 

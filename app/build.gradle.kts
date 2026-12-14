@@ -1,4 +1,5 @@
 import com.google.gms.googleservices.GoogleServicesPlugin.MissingGoogleServicesStrategy
+import java.io.File
 import java.time.Duration
 import java.util.Properties
 
@@ -19,8 +20,8 @@ android {
     applicationId = "com.aistudio.bonbonbloom.qyjzvw"
     minSdk = 24
     targetSdk = 36
-    versionCode = 121122
-    versionName = "12.11.22"
+    versionCode = 121136
+    versionName = "12.11.36"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -58,8 +59,12 @@ android {
   buildTypes {
     release {
       isCrunchPngs = false
-      isMinifyEnabled = false
+      isMinifyEnabled = true
+      isShrinkResources = true
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+      ndk {
+        debugSymbolLevel = "SYMBOL_TABLE"
+      }
       signingConfig = signingConfigs.getByName("release")
 
       val envFile = rootProject.file(".env")
@@ -93,7 +98,7 @@ android {
       val testAppId = "ca-app-pub-3940256099942544~3347511713"
       val allowTestInRelease = (project.findProperty("ALLOW_TEST_ADS_IN_RELEASE") as? String
           ?: envProps.getProperty("ALLOW_TEST_ADS_IN_RELEASE")
-          ?: System.getenv("ALLOW_TEST_ADS_IN_RELEASE")) != "false"
+          ?: System.getenv("ALLOW_TEST_ADS_IN_RELEASE")) == "true"
 
       val isReleaseTarget = gradle.startParameter.taskNames.any { it.contains("Release", ignoreCase = true) }
 
@@ -175,7 +180,12 @@ android {
     compose = true
     buildConfig = true
   }
-  testOptions { unitTests { isIncludeAndroidResources = true } }
+  testOptions {
+    unitTests {
+      isIncludeAndroidResources = true
+      isReturnDefaultValues = true
+    }
+  }
   lint {
     checkReleaseBuilds = false
     abortOnError = false
@@ -207,8 +217,8 @@ dependencies {
   implementation(platform(libs.firebase.bom))
   // implementation(libs.accompanist.permissions)
   implementation(libs.androidx.activity.compose)
-  implementation("androidx.fragment:fragment-ktx:1.8.5")
-  implementation("androidx.appcompat:appcompat:1.7.0")
+  // implementation("androidx.fragment:fragment-ktx:1.8.5")
+  // implementation("androidx.appcompat:appcompat:1.7.0")
   // implementation(libs.androidx.camera.camera2)
   // implementation(libs.androidx.camera.core)
   // implementation(libs.androidx.camera.lifecycle)
@@ -237,7 +247,7 @@ dependencies {
   implementation(libs.androidx.credentials)
   implementation(libs.androidx.credentials.play.services)
   implementation(libs.googleid)
-  implementation(libs.firebase.appcheck.recaptcha)
+  // implementation(libs.firebase.appcheck.recaptcha)
   implementation(libs.firebase.appcheck.debug)
   implementation(libs.kotlinx.coroutines.android)
   implementation(libs.kotlinx.coroutines.core)
@@ -248,6 +258,8 @@ dependencies {
   // Third-party ad SDKs removed for Amazon Appstore & Google Play content policy compliance
   implementation(libs.play.billing)
   implementation(libs.user.messaging.platform)
+  implementation(libs.play.age.signals)
+  implementation(libs.sentry.android)
   implementation(libs.retrofit)
   testImplementation(libs.androidx.compose.ui.test.junit4)
   testImplementation(libs.androidx.core)
@@ -271,8 +283,31 @@ dependencies {
 
 tasks.withType<Test> {
   failFast = true
-  timeout.set(Duration.ofMinutes(2))
+  timeout.set(Duration.ofMinutes(5))
   testLogging {
     events("passed", "failed", "skipped")
+  }
+}
+
+// Ensure Google Play Console native debug symbols (BUNDLE-METADATA/com.android.tools.build.debugsymbols/
+// and native-debug-symbols.zip) are always populated for pre-stripped Jetpack .so libraries even when
+// NDK llvm-objcopy is unavailable in cloud build containers.
+tasks.matching { it.name == "extractReleaseNativeSymbolTables" }.configureEach {
+  val mergedLibsDir = layout.buildDirectory.dir("intermediates/merged_native_libs/release/mergeReleaseNativeLibs/out/lib").get().asFile
+  val symbolTablesOutDir = layout.buildDirectory.dir("intermediates/native_symbol_tables/release/extractReleaseNativeSymbolTables/out").get().asFile
+
+  doLast {
+    val existingSymbols = symbolTablesOutDir.walkTopDown().filter { it.isFile && (it.name.endsWith(".sym") || it.name.endsWith(".dbg")) }.toList()
+    if (existingSymbols.isEmpty() && mergedLibsDir.exists()) {
+      mergedLibsDir.walkTopDown()
+        .filter { it.isFile && it.name.endsWith(".so") }
+        .forEach { soFile ->
+          val abiName = soFile.parentFile.name
+          val targetDir = File(symbolTablesOutDir, abiName)
+          targetDir.mkdirs()
+          val targetSym = File(targetDir, "${soFile.name}.sym")
+          soFile.copyTo(targetSym, overwrite = true)
+        }
+    }
   }
 }

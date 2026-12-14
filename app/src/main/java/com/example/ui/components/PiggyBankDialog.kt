@@ -11,6 +11,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
@@ -53,6 +56,7 @@ fun PiggyBankDialog(
             colors = CardDefaults.cardColors(containerColor = Color(0xFF26123D).copy(alpha = 0.95f)),
             modifier = Modifier
                 .fillMaxWidth()
+                .widthIn(max = 480.dp)
                 .border(
                     width = 2.dp,
                     brush = Brush.linearGradient(listOf(Color(0xFFFF80AB), Color(0xFFFFD54F))),
@@ -61,7 +65,10 @@ fun PiggyBankDialog(
                 .padding(4.dp)
         ) {
             Column(
-                modifier = Modifier.padding(22.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(22.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 // Top Header Row
@@ -78,7 +85,7 @@ fun PiggyBankDialog(
                             color = Color(0xFFFF80AB)
                         )
                         Text(
-                            text = "+50 Coins saved every won level!",
+                            text = "+2 Coins saved every won level!",
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Medium,
                             color = Color.White.copy(alpha = 0.7f)
@@ -87,16 +94,16 @@ fun PiggyBankDialog(
 
                     Box(
                         modifier = Modifier
-                            .size(32.dp)
+                            .size(48.dp)
                             .clip(CircleShape)
                             .background(Color.White.copy(alpha = 0.15f)),
                         contentAlignment = Alignment.Center
                     ) {
                         IconButton(
                             onClick = onDismiss,
-                            modifier = Modifier.size(32.dp)
+                            modifier = Modifier.size(48.dp)
                         ) {
-                            Text("✕", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                            Text("✕", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp)
                         }
                     }
                 }

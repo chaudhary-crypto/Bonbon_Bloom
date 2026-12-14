@@ -15,20 +15,20 @@ import androidx.room.PrimaryKey
 data class UserProfile(
     @PrimaryKey val id: Int = 1,
     val username: String = "Player",
-    val coins: Int = 500,
-    val diamonds: Int = 25,
+    val coins: Int = 15,
+    val diamonds: Int = 1,
     val lives: Int = 5,
     val maxLives: Int = 5,
     val lastLifeUpdate: Long = System.currentTimeMillis(),
     val highestUnlockedLevel: Int = 1,
     val soundEnabled: Boolean = true,
     val musicEnabled: Boolean = false,
-    val hammerCount: Int = 3,
-    val shuffleCount: Int = 2,
-    val colorBlastCount: Int = 2,
-    val extraMovesCount: Int = 2,
-    val magicWandCount: Int = 1,
-    val cosmicBlastCount: Int = 1,
+    val hammerCount: Int = 1,
+    val shuffleCount: Int = 0,
+    val colorBlastCount: Int = 0,
+    val extraMovesCount: Int = 0,
+    val magicWandCount: Int = 0,
+    val cosmicBlastCount: Int = 0,
     val isVipSubscribed: Boolean = false,
     val vipExpiryTimestamp: Long = 0L,
     val infiniteLivesExpiryTimestamp: Long = 0L,
@@ -60,7 +60,9 @@ data class UserProfile(
     val hapticsEnabled: Boolean = true,
     val languageCode: String = "en",
     val hasAskedNotificationPermission: Boolean = false,
-    val isAdmin: Boolean = false
+    val isAdmin: Boolean = false,
+    val countryCode: String = "",
+    val avatarEmoji: String = "🍬"
 ) {
     val isVipActive: Boolean
         get() = isVipSubscribed && vipExpiryTimestamp > System.currentTimeMillis()

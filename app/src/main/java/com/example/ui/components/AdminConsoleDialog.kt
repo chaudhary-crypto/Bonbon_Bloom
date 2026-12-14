@@ -32,6 +32,7 @@ fun AdminConsoleDialog(
     onToggleInfiniteLives: () -> Unit,
     onClearSecurityAlert: () -> Unit,
     onSyncCloud: () -> Unit,
+    onOpenSmartDebugPanel: () -> Unit = {},
     onLogoutAdmin: () -> Unit
 ) {
     if (!profile.isAdmin || !com.example.auth.AdminAuthManager.isOwnerOrAdmin(profile.email)) {
@@ -374,10 +375,80 @@ fun AdminConsoleDialog(
                                 Text("Clear Alerts 🛡️", fontWeight = FontWeight.Bold, fontSize = 11.sp)
                             }
                         }
+
+                        Spacer(modifier = Modifier.height(14.dp))
+
+                        AdminSectionTitle("📡 SENTRY CRASH MONITORING")
+                        val sentryActive by com.example.monitoring.SentryCrashReporter.isActive.collectAsState()
+                        val sentryStatus by com.example.monitoring.SentryCrashReporter.statusSummary.collectAsState()
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (sentryActive) Color(0xFF1B5E20) else Color(0xFF3E2723),
+                            modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)
+                        ) {
+                            Column(modifier = Modifier.padding(10.dp)) {
+                                Text(
+                                    text = if (sentryActive) "🟢 SENTRY ACTIVE (Crashes, ANR & NDK)" else "🟡 SENTRY STANDBY",
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = if (sentryActive) Color(0xFFB9F6CA) else Color(0xFFFFD54F)
+                                )
+                                Spacer(modifier = Modifier.height(3.dp))
+                                Text(
+                                    text = sentryStatus,
+                                    fontSize = 10.sp,
+                                    color = Color.White.copy(alpha = 0.88f)
+                                )
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Button(
+                                onClick = {
+                                    actionStatus = com.example.monitoring.SentryCrashReporter.sendTestError(profile.email)
+                                },
+                                modifier = Modifier.weight(1f).height(42.dp),
+                                shape = RoundedCornerShape(10.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0277BD))
+                            ) {
+                                Text("Send Test Error 📡", fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                            }
+
+                            OutlinedButton(
+                                onClick = {
+                                    com.example.monitoring.SentryCrashReporter.triggerTestCrash(profile.email)
+                                },
+                                modifier = Modifier.weight(1f).height(42.dp),
+                                shape = RoundedCornerShape(10.dp),
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFFF8A80))
+                            ) {
+                                Text("Test Crash 💥", fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                            }
+                        }
                     }
                 }
 
-                Spacer(modifier = Modifier.height(18.dp))
+                Spacer(modifier = Modifier.height(14.dp))
+
+                // Developer-only mobile touch launcher for Smart Match-3 Engine V2.0 Debug Panel
+                Button(
+                    onClick = onOpenSmartDebugPanel,
+                    modifier = Modifier.fillMaxWidth().height(44.dp),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF512DA8))
+                ) {
+                    Text(
+                        text = "🧠 Smart Engine V2.0 Debug Panel",
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = 12.sp,
+                        color = Color(0xFFFFD54F)
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
 
                 // Logout Admin
                 OutlinedButton(

@@ -14,9 +14,11 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -102,12 +104,30 @@ fun VipAndShopDialog(
 
     val productOffers by PlayBillingManager.productOffers.collectAsState()
     val billingState by PlayBillingManager.billingState.collectAsState()
+    val ageState by com.example.compliance.AgeAssuranceManager.state.collectAsState()
+    val isPurchasesLocked = ageState.blockRealMoneyPurchases
 
-    var selectedTab by remember { mutableIntStateOf(initialTab.coerceIn(0, 3)) }
+    var selectedTab by remember {
+        mutableIntStateOf(
+            if (isPurchasesLocked && initialTab in 0..1) 3 else initialTab.coerceIn(0, 3)
+        )
+    }
     var pendingPurchase by remember { mutableStateOf<PurchaseConfirmInfo?>(null) }
     var purchaseSuccessMessage by remember { mutableStateOf<String?>(null) }
     var showPrivacyReader by remember { mutableStateOf(false) }
     var showTermsReader by remember { mutableStateOf(false) }
+
+    fun requestPaidCheckout(info: PurchaseConfirmInfo) {
+        if (isPurchasesLocked) {
+            Toast.makeText(
+                context,
+                "Family-Safe Mode: Real-money purchases are disabled for this account.",
+                Toast.LENGTH_LONG
+            ).show()
+            return
+        }
+        pendingPurchase = info
+    }
 
     LaunchedEffect(Unit) {
         if (productOffers.isEmpty()) {
@@ -125,6 +145,7 @@ fun VipAndShopDialog(
             colors = CardDefaults.cardColors(containerColor = Color(0xFF1E102F)),
             modifier = Modifier
                 .fillMaxWidth()
+                .widthIn(max = 540.dp)
                 .padding(vertical = 12.dp)
         ) {
             Column(
@@ -177,16 +198,17 @@ fun VipAndShopDialog(
                             Text("Restore", color = Color(0xFF80D8FF), fontSize = 12.sp, fontWeight = FontWeight.Bold)
                         }
                         Spacer(modifier = Modifier.width(4.dp))
-                        Surface(
-                            shape = CircleShape,
-                            color = Color.White.copy(alpha = 0.2f),
-                            modifier = Modifier.size(36.dp)
+                        androidx.compose.material3.IconButton(
+                            onClick = onDismiss,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("shop_close_button")
                         ) {
                             Box(
                                 contentAlignment = Alignment.Center,
                                 modifier = Modifier
-                                    .clickable(onClick = onDismiss)
-                                    .testTag("shop_close_button")
+                                    .size(36.dp)
+                                    .background(Color.White.copy(alpha = 0.2f), CircleShape)
                             ) {
                                 Text("✕", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp)
                             }
@@ -195,6 +217,27 @@ fun VipAndShopDialog(
                 }
 
                 Spacer(modifier = Modifier.height(10.dp))
+
+                if (isPurchasesLocked) {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = Color(0xFF004D40),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF80CBC4)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 8.dp)
+                            .testTag("shop_safe_minor_banner")
+                    ) {
+                        Text(
+                            text = "🛡️ Family-Safe Mode: Real-money Play Billing & VIP subscriptions are paused. You can still use earned Coins & free boosters!",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color(0xFFE0F2F1),
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+                        )
+                    }
+                }
 
                 // User Balance Pills
                 Row(
@@ -309,7 +352,7 @@ fun VipAndShopDialog(
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f, fill = false)
-                        .height(380.dp),
+                        .heightIn(max = 420.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     when (selectedTab) {
@@ -325,36 +368,40 @@ fun VipAndShopDialog(
                                     monthlyPrice = monthlyPrice,
                                     removeAdsPrice = removeAdsPrice,
                                     onSubscribe = { skuId, days, displayPrice, periodLabel ->
-                                        pendingPurchase = PurchaseConfirmInfo(
-                                            title = if (skuId == PlayBillingManager.PRODUCT_VIP_MONTHLY) {
-                                                "👑 Monthly Royal VIP Gold Pass"
-                                            } else {
-                                                "👑 Weekly Royal VIP Gold Pass"
-                                            },
-                                            description = "Unlimited Lives, +25 Daily Diamonds, 2X Level Coins & +50 Bonus Welcome Diamonds ($days days recurring).",
-                                            priceText = "$displayPrice / $periodLabel",
-                                            productId = skuId,
-                                            isSubscription = true,
-                                            renewalPeriodLabel = periodLabel,
-                                            onDebugSandboxConfirm = {
-                                                onSubscribeVip(days)
-                                                SoundManager.playLevelWin()
-                                                purchaseSuccessMessage = "VIP Pass activated (Debug Sandbox)."
-                                            }
+                                        requestPaidCheckout(
+                                            PurchaseConfirmInfo(
+                                                title = if (skuId == PlayBillingManager.PRODUCT_VIP_MONTHLY) {
+                                                    "👑 Monthly Royal VIP Gold Pass"
+                                                } else {
+                                                    "👑 Weekly Royal VIP Gold Pass"
+                                                },
+                                                description = "Unlimited Lives, +25 Daily Diamonds, 2X Level Coins & +50 Bonus Welcome Diamonds ($days days recurring).",
+                                                priceText = "$displayPrice / $periodLabel",
+                                                productId = skuId,
+                                                isSubscription = true,
+                                                renewalPeriodLabel = periodLabel,
+                                                onDebugSandboxConfirm = {
+                                                    onSubscribeVip(days)
+                                                    SoundManager.playLevelWin()
+                                                    purchaseSuccessMessage = "VIP Pass activated (Debug Sandbox)."
+                                                }
+                                            )
                                         )
                                     },
                                     onBuyRemoveAds = {
-                                        pendingPurchase = PurchaseConfirmInfo(
-                                            title = "🚫 Ad-Free Permanent Pass",
-                                            description = "Permanently remove all forced interstitial and banner ads across Bonbon Bloom.",
-                                            priceText = removeAdsPrice,
-                                            productId = PlayBillingManager.PRODUCT_REMOVE_ADS,
-                                            isSubscription = false,
-                                            onDebugSandboxConfirm = {
-                                                onRecordPurchase?.invoke("DEBUG_SANDBOX", null)
-                                                SoundManager.playLevelWin()
-                                                purchaseSuccessMessage = "Remove Ads activated (Debug Sandbox)."
-                                            }
+                                        requestPaidCheckout(
+                                            PurchaseConfirmInfo(
+                                                title = "🚫 Ad-Free Permanent Pass",
+                                                description = "Permanently remove all forced interstitial and banner ads across Bonbon Bloom.",
+                                                priceText = removeAdsPrice,
+                                                productId = PlayBillingManager.PRODUCT_REMOVE_ADS,
+                                                isSubscription = false,
+                                                onDebugSandboxConfirm = {
+                                                    onRecordPurchase?.invoke("DEBUG_SANDBOX", null)
+                                                    SoundManager.playLevelWin()
+                                                    purchaseSuccessMessage = "Remove Ads activated (Debug Sandbox)."
+                                                }
+                                            )
                                         )
                                     },
                                     onClaimDailyDiamonds = {
@@ -393,17 +440,19 @@ fun VipAndShopDialog(
                                     priceText = p50,
                                     testTag = "buy_gems_50",
                                     onBuy = {
-                                        pendingPurchase = PurchaseConfirmInfo(
-                                            title = "Handful of Diamonds",
-                                            description = "One-time pack: +50 Diamond Coins.",
-                                            priceText = p50,
-                                            productId = PlayBillingManager.PRODUCT_GEMS_50,
-                                            isSubscription = false,
-                                            onDebugSandboxConfirm = {
-                                                onBuyDiamondsPack(50, 0)
-                                                SoundManager.playLevelWin()
-                                                purchaseSuccessMessage = "💎 +50 Diamonds added!"
-                                            }
+                                        requestPaidCheckout(
+                                            PurchaseConfirmInfo(
+                                                title = "Handful of Diamonds",
+                                                description = "One-time pack: +50 Diamond Coins.",
+                                                priceText = p50,
+                                                productId = PlayBillingManager.PRODUCT_GEMS_50,
+                                                isSubscription = false,
+                                                onDebugSandboxConfirm = {
+                                                    onBuyDiamondsPack(50, 0)
+                                                    SoundManager.playLevelWin()
+                                                    purchaseSuccessMessage = "💎 +50 Diamonds added!"
+                                                }
+                                            )
                                         )
                                     }
                                 )
@@ -419,17 +468,19 @@ fun VipAndShopDialog(
                                     priceText = p150,
                                     testTag = "buy_gems_150",
                                     onBuy = {
-                                        pendingPurchase = PurchaseConfirmInfo(
-                                            title = "Sack of Diamonds",
-                                            description = "One-time pack: +150 Diamonds & +1,000 Coins.",
-                                            priceText = p150,
-                                            productId = PlayBillingManager.PRODUCT_GEMS_150,
-                                            isSubscription = false,
-                                            onDebugSandboxConfirm = {
-                                                onBuyDiamondsPack(150, 1000)
-                                                SoundManager.playLevelWin()
-                                                purchaseSuccessMessage = "💎 +150 Diamonds & +1,000 Coins added!"
-                                            }
+                                        requestPaidCheckout(
+                                            PurchaseConfirmInfo(
+                                                title = "Sack of Diamonds",
+                                                description = "One-time pack: +150 Diamonds & +1,000 Coins.",
+                                                priceText = p150,
+                                                productId = PlayBillingManager.PRODUCT_GEMS_150,
+                                                isSubscription = false,
+                                                onDebugSandboxConfirm = {
+                                                    onBuyDiamondsPack(150, 1000)
+                                                    SoundManager.playLevelWin()
+                                                    purchaseSuccessMessage = "💎 +150 Diamonds & +1,000 Coins added!"
+                                                }
+                                            )
                                         )
                                     }
                                 )
@@ -445,17 +496,19 @@ fun VipAndShopDialog(
                                     priceText = p500,
                                     testTag = "buy_gems_500",
                                     onBuy = {
-                                        pendingPurchase = PurchaseConfirmInfo(
-                                            title = "Royal Chest of Diamonds",
-                                            description = "One-time pack: +500 Diamonds & +5,000 Coins.",
-                                            priceText = p500,
-                                            productId = PlayBillingManager.PRODUCT_GEMS_500,
-                                            isSubscription = false,
-                                            onDebugSandboxConfirm = {
-                                                onBuyDiamondsPack(500, 5000)
-                                                SoundManager.playLevelWin()
-                                                purchaseSuccessMessage = "💎 +500 Diamonds & +5,000 Coins added!"
-                                            }
+                                        requestPaidCheckout(
+                                            PurchaseConfirmInfo(
+                                                title = "Royal Chest of Diamonds",
+                                                description = "One-time pack: +500 Diamonds & +5,000 Coins.",
+                                                priceText = p500,
+                                                productId = PlayBillingManager.PRODUCT_GEMS_500,
+                                                isSubscription = false,
+                                                onDebugSandboxConfirm = {
+                                                    onBuyDiamondsPack(500, 5000)
+                                                    SoundManager.playLevelWin()
+                                                    purchaseSuccessMessage = "💎 +500 Diamonds & +5,000 Coins added!"
+                                                }
+                                            )
                                         )
                                     }
                                 )
@@ -471,17 +524,19 @@ fun VipAndShopDialog(
                                     priceText = p1500,
                                     testTag = "buy_gems_1500",
                                     onBuy = {
-                                        pendingPurchase = PurchaseConfirmInfo(
-                                            title = "Treasury of Diamonds",
-                                            description = "One-time pack: +1,500 Diamonds & +20,000 Coins.",
-                                            priceText = p1500,
-                                            productId = PlayBillingManager.PRODUCT_GEMS_1500,
-                                            isSubscription = false,
-                                            onDebugSandboxConfirm = {
-                                                onBuyDiamondsPack(1500, 20000)
-                                                SoundManager.playLevelWin()
-                                                purchaseSuccessMessage = "💎 +1,500 Diamonds & +20,000 Coins added!"
-                                            }
+                                        requestPaidCheckout(
+                                            PurchaseConfirmInfo(
+                                                title = "Treasury of Diamonds",
+                                                description = "One-time pack: +1,500 Diamonds & +20,000 Coins.",
+                                                priceText = p1500,
+                                                productId = PlayBillingManager.PRODUCT_GEMS_1500,
+                                                isSubscription = false,
+                                                onDebugSandboxConfirm = {
+                                                    onBuyDiamondsPack(1500, 20000)
+                                                    SoundManager.playLevelWin()
+                                                    purchaseSuccessMessage = "💎 +1,500 Diamonds & +20,000 Coins added!"
+                                                }
+                                            )
                                         )
                                     }
                                 )
@@ -513,17 +568,19 @@ fun VipAndShopDialog(
                                     priceText = starterPrice,
                                     testTag = "buy_starter_pack",
                                     onBuy = {
-                                        pendingPurchase = PurchaseConfirmInfo(
-                                            title = "Starter Booster Bundle",
-                                            description = "+200 Coins, +20 Diamonds, and +3 Hammer, Shuffle, Color Blast & Extra Moves boosters.",
-                                            priceText = starterPrice,
-                                            productId = PlayBillingManager.PRODUCT_STARTER_PACK,
-                                            isSubscription = false,
-                                            onDebugSandboxConfirm = {
-                                                onBuyDiamondsPack(20, 200)
-                                                SoundManager.playBooster()
-                                                purchaseSuccessMessage = "🚀 Starter Booster Bundle unlocked!"
-                                            }
+                                        requestPaidCheckout(
+                                            PurchaseConfirmInfo(
+                                                title = "Starter Booster Bundle",
+                                                description = "+200 Coins, +20 Diamonds, and +3 Hammer, Shuffle, Color Blast & Extra Moves boosters.",
+                                                priceText = starterPrice,
+                                                productId = PlayBillingManager.PRODUCT_STARTER_PACK,
+                                                isSubscription = false,
+                                                onDebugSandboxConfirm = {
+                                                    onBuyDiamondsPack(20, 200)
+                                                    SoundManager.playBooster()
+                                                    purchaseSuccessMessage = "🚀 Starter Booster Bundle unlocked!"
+                                                }
+                                            )
                                         )
                                     }
                                 )
@@ -1251,12 +1308,12 @@ fun CoinsAndRewardsSection(
 
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(
-                onClick = { showRewardedOrNotify { onAddFreeCoins(150) } },
+                onClick = { showRewardedOrNotify { onAddFreeCoins(5) } },
                 modifier = Modifier.weight(1f).height(48.dp),
-                shape = RoundedCornerShape(21.dp),
+                shape = RoundedCornerShape(24.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFFB300))
             ) {
-                Text("📺 +150 🟡", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                Text("📺 +5 🟡", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color.White)
             }
 
             Button(

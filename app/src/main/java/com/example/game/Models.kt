@@ -99,6 +99,24 @@ data class Particle(
     val alpha: Float = 1f
 )
 
+enum class BlastEffectType {
+    RowBeam,        // Animated horizontal laser/rocket sweep across a row
+    ColBeam,        // Animated vertical laser/rocket sweep across a column
+    CrossBeam,      // Simultaneous horizontal + vertical cross beam
+    MegaCrossBeam,  // 3-row & 3-column mega cross beam + center boom
+    BombBoom,       // 3x3 fiery shockwave ring + starburst explosion
+    MegaBoom,       // 5x5 massive shockwave explosion
+    RainbowWave     // Expanding multi-color rainbow shockwave
+}
+
+data class BlastEffect(
+    val id: Long,
+    val type: BlastEffectType,
+    val row: Int,
+    val col: Int,
+    val color: Color
+)
+
 enum class BoosterType {
     None,
     Hammer,     // Smash one candy/obstacle

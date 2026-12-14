@@ -1,66 +1,30 @@
-# Bonbon Bloom — Master Multi-Store Release Checklist
+# Bonbon Bloom — Google Play Production Release Checklist
 
 **Application Title:** Bonbon Bloom  
-**Package Identifier:** `com.bonbonbloom.game`  
-**Target Release Version:** `12.11.16` (Version Code: `121116`)  
-**Target Stores:** Google Play Store, Samsung Galaxy Store, Amazon Appstore, Huawei AppGallery, Uptodown  
+**Package Identifier:** `com.aistudio.bonbonbloom.qyjzvw`  
+**Release Version:** `12.11.33` (Version Code: `121133`)  
+**Target SDK:** API 36 (Android 16) | **Min SDK:** API 24 (Android 7.0)
 
 ---
 
-## Phase 1: Pre-Release Verification & Codebase Checks
-- [x] **SDK Targets:** `compileSdk 36`, `targetSdk 36`, `minSdk 24`.
-- [x] **Gradle Wrapper:** Restored and pinned to official Gradle 8.11.1 distribution.
-- [x] **AdMob Security:** Rewarded ads strictly award on server callback (`ad.show { reward -> ... }`). No fallback awards on load failures.
-- [x] **Frequency Capping:** Interstitial cooldown of $\ge 120$ seconds, no ads on levels 1–10, never during active cascades.
-- [x] **In-App Billing:** Google Play Billing 7.x initialized with duplicate token rejection (`processedPurchaseTokens`).
-- [x] **Zero-Trust Firestore:** Rules configured in `firestore.rules` preventing unauthorized writes, bounds overflow, and privilege escalation.
-- [x] **Account Deletion:** Dual-channel deletion supported:
-  - In-App: Settings ➡️ Delete My Account (purges Firestore, Firebase Auth, Room).
-  - Web: Public deletion page available at `/delete-account.html`.
-- [x] **Unit Testing:** Automated JVM unit test suite passed without regressions.
-- [x] **CI/CD:** Automated GitHub Actions build pipeline configured at `.github/workflows/android-build-release.yml`.
+## Phase 1: Automated Codebase, Security & Compliance Checks (Completed)
+- [x] **SDK & Play Policy Compliance:** `compileSdk 36`, `targetSdk 36`, `minSdk 24`, minimal permissions only (`INTERNET`, `ACCESS_NETWORK_STATE`, `POST_NOTIFICATIONS`, `VIBRATE`, `AD_ID`), no broad storage permissions, no dynamic code loading.
+- [x] **Android 15/16 Edge-to-Edge:** `enableEdgeToEdge(dark(TRANSPARENT), dark(TRANSPARENT))` invoked before `super.onCreate()`, `windowSoftInputMode="adjustResize"`, `decorFitsSystemWindows = false` on full-width dialogs, `safeDrawingPadding()` & `displayCutoutPadding()`, and R8 preservation of `EdgeToEdge` & `SystemBarStyle` verified in DEX.
+- [x] **Google Play Sign-In:** Play App Signing SHA-1 (`F5:27:20:F3:DF:27:A4:65:63:D9:DC:EF:78:41:E6:E4:07:64:EF:4D`), Upload Key SHA-1, and Debug SHA-1 all registered in Firebase; `<queries>` for Custom Tabs declared; Activity `onResume` OAuth recovery active; release reCAPTCHA App Check blocker removed.
+- [x] **Production AdMob & UMP Consent:** Release builds ship live production AdMob App ID (`ca-app-pub-9950623744691218~4994758991`) and production unit IDs matching `app-ads.txt`; debug builds stay on safe Google test IDs; UMP consent runs before ad requests; interstitials capped ($\ge 120$s cooldown, exempt on levels 1–10, suppressed during animations).
+- [x] **Google Play Billing 8.x:** Subscription (`vip_weekly`, `vip_monthly`), `remove_ads`, and consumables configured with persistent token deduplication and startup entitlement restore.
+- [x] **Zero-Trust Firestore & Anti-Cheat:** Hardened `firestore.rules` deployed and verified; Room v10 non-destructive migrations with durable `login_history`; HMAC-SHA256 local tamper protection and strict owner-only admin gate.
+- [x] **Account Deletion & Privacy:** In-app **Settings > Delete My Data** and web portal (`https://chaudhary-crypto.github.io/Bonbon_Bloom/delete-account.html`) active.
+- [x] **Release Packaging:** Signed APK & Play Console AAB built with R8 minification, embedded `proguard.map`, and 8 embedded native debug symbol tables.
 
 ---
 
-## Phase 2: Google Play Store Release
-- [ ] Log in to Google Play Console.
-- [ ] Select **Release ➡️ Production** (or Closed Testing).
-- [ ] Upload Android App Bundle: `app/build/outputs/bundle/release/app-release.aab`.
-- [ ] **Data Safety Form:**
-  - Data Collected: User ID (Firebase UID/email for cloud saves), Advertising ID (AdMob for ad delivery).
-  - All data encrypted in transit (TLS 1.3).
-  - Account deletion URL: `https://<your-domain>/delete-account.html`.
-- [ ] **IARC Content Rating:** Questionnaire completed as Casual/Puzzle Match-3. Rated PEGI 3 / ESRB Everyone.
-- [ ] **Target Audience:** General Audience (13+).
-- [ ] **In-App Products Live:** Verify `coins_500`, `coins_1500`, `coins_5000`, `gems_50`, `gems_200`, `gems_600`, `remove_ads`, and `vip_monthly` are active.
-
----
-
-## Phase 3: Google AdMob Approval & Linking
-- [ ] Ensure `app-ads.txt` is accessible at the root of your developer domain (e.g. `https://yourdomain.com/app-ads.txt`).
-- [ ] In Google AdMob Console, link app to the live Google Play listing.
-- [ ] Enable Google User Messaging Platform (UMP) GDPR consent message for EEA/UK users.
-- [ ] Replace test ad-unit placeholders with live production AdMob unit IDs in production build environment.
-
----
-
-## Phase 4: Samsung Galaxy Store
-- [ ] Log in to Samsung Developer Seller Portal.
-- [ ] Upload universal release APK: `app-release.apk` (or `BonbonBloom.apk`).
-- [ ] Set Category: Games ➡️ Puzzle.
-- [ ] Attach promotional banners and 1080x1920 screenshots.
-
----
-
-## Phase 5: Amazon Appstore
-- [ ] Log in to Amazon Developer Console.
-- [ ] Add new Android app with package `com.bonbonbloom.game`.
-- [ ] Upload `app-release.apk`.
-- [ ] Select Non-GMS compatibility flag (graceful fallback verified).
-
----
-
-## Phase 6: Huawei AppGallery & Uptodown
-- [ ] Upload `app-release.apk` to Huawei AppGallery Connect.
-- [ ] Submit `BonbonBloom.apk` to Uptodown Developer Zone.
-- [ ] Publish direct download landing page (`public/index.html`).
+## Phase 2: Google Play Console Actions (Your Final Publish Steps)
+- [ ] Log in to [Google Play Console](https://play.google.com/console) for `com.aistudio.bonbonbloom.qyjzvw`.
+- [ ] Upload `BonbonBloom-release.aab` (Version `12.11.33`, Build `121133`) to **Production** (or **Closed Testing** first for a final smoke check).
+- [ ] Confirm **Store Listing** URLs point to:
+  - Privacy Policy: `https://chaudhary-crypto.github.io/Bonbon_Bloom/privacy.html`
+  - Account Deletion: `https://chaudhary-crypto.github.io/Bonbon_Bloom/delete-account.html`
+- [ ] Confirm all In-App Products & Subscriptions (`vip_weekly`, `vip_monthly`, `remove_ads`, coin/gem packs) are marked **Active** in Play Console > Monetize.
+- [ ] In **Google AdMob Console**, link **Bonbon Bloom** to the live Play Store listing and verify `app-ads.txt` (`pub-9950623744691218`).
+- [ ] Submit release for Google Play review.

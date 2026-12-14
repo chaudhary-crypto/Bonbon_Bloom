@@ -1,11 +1,7 @@
 package com.example.ui.screens
 
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
+import android.app.Activity
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -15,57 +11,84 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
-import android.app.Activity
-import androidx.compose.ui.platform.LocalContext
+import com.example.BuildConfig
+import com.example.R
 import com.example.ads.AdManager
-import com.example.ads.BannerAdView
 import com.example.audio.SoundManager
+import com.example.compliance.AgeAssuranceManager
 import com.example.data.LevelProgress
-import com.example.game.BoosterType
+import com.example.data.UserProfile
+import com.example.game.AdaptiveDifficultyDirector
+import com.example.game.Candy
+import com.example.game.ChapterInfo
 import com.example.game.LevelCatalog
 import com.example.game.LevelObjective
+import com.example.game.LifeRegenCalculator
+import com.example.game.PlayerEngagementManager
+import com.example.ui.components.BonbonCandyKingdomScene
+import com.example.ui.components.CandyView
+import com.example.ui.components.DynamicDifficultyBanner
+import com.example.ui.components.LEVELS_PER_CANDY_SCENE
+import com.example.ui.components.LuckyWheelDialog
+import com.example.ui.components.OutOfLivesDialog
+import com.example.ui.components.SettingsDialog
 import com.example.ui.components.VipAndShopDialog
+import java.text.NumberFormat
+import java.util.Locale
+import kotlinx.coroutines.delay
 
 @Composable
 fun WorldMapScreen(
@@ -76,270 +99,243 @@ fun WorldMapScreen(
     val profile by viewModel.userProfile.collectAsState()
     val progressList by viewModel.allLevelProgress.collectAsState(emptyList())
     val progressMap = remember(progressList) { progressList.associateBy { it.levelId } }
+    val ageState by AgeAssuranceManager.state.collectAsState()
 
     val context = LocalContext.current
-    val activity = context as? Activity
+    val activity = remember(context) { com.example.auth.GoogleAuthManager.findActivity(context) }
 
     var selectedLevelForDialog by remember { mutableStateOf<Int?>(null) }
     var showShopDialog by remember { mutableStateOf(false) }
-    var shopInitialTab by remember { androidx.compose.runtime.mutableIntStateOf(0) }
+    var showOutOfLivesDialog by remember { mutableStateOf(false) }
+    var showSettingsDialog by remember { mutableStateOf(false) }
+    var showChaptersDrawer by remember { mutableStateOf(false) }
+    var showFlowerEventWheel by remember { mutableStateOf(false) }
+    var shopInitialTab by remember { mutableIntStateOf(0) }
+    var roadmapTipMessage by remember { mutableStateOf<String?>(null) }
 
-    var selectedChapterNum by remember {
-        androidx.compose.runtime.mutableIntStateOf(LevelCatalog.getWorldNumber(profile.highestUnlockedLevel))
+    // 100 scenic Candy Kingdom pages across 1,000 levels (10 levels per iconic scene)
+    val maxScenePage = (1000 - 1) / LEVELS_PER_CANDY_SCENE
+    var scenePageIndex by remember {
+        mutableIntStateOf(((profile.highestUnlockedLevel - 1) / LEVELS_PER_CANDY_SCENE).coerceIn(0, maxScenePage))
     }
 
-    val currentChapter = remember(selectedChapterNum) {
-        LevelCatalog.CHAPTERS.find { it.chapterNumber == selectedChapterNum } ?: LevelCatalog.CHAPTERS[0]
+    LaunchedEffect(Unit) {
+        viewModel.syncLifeRegeneration(context)
     }
 
-    val listState = rememberLazyListState()
+    LaunchedEffect(profile.highestUnlockedLevel) {
+        val targetPage = ((profile.highestUnlockedLevel - 1) / LEVELS_PER_CANDY_SCENE).coerceIn(0, maxScenePage)
+        scenePageIndex = targetPage
+    }
 
-    // Scroll to player's current unlocked level within the current chapter
-    LaunchedEffect(selectedChapterNum, profile.highestUnlockedLevel) {
-        if (profile.highestUnlockedLevel in currentChapter.startLevel..currentChapter.endLevel) {
-            val targetIndex = (profile.highestUnlockedLevel - currentChapter.startLevel).coerceIn(0, 49)
-            listState.animateScrollToItem(targetIndex)
-        } else {
-            listState.scrollToItem(0)
+    LaunchedEffect(roadmapTipMessage) {
+        if (roadmapTipMessage != null) {
+            delay(3000L)
+            roadmapTipMessage = null
+        }
+    }
+
+    val sceneStartLevel = scenePageIndex * LEVELS_PER_CANDY_SCENE + 1
+    val sceneEndLevel = (sceneStartLevel + LEVELS_PER_CANDY_SCENE - 1).coerceAtMost(1000)
+    val sceneLevels = remember(sceneStartLevel, sceneEndLevel) {
+        (sceneStartLevel..sceneEndLevel).toList()
+    }
+    val currentWorldNumber = remember(sceneStartLevel) { LevelCatalog.getWorldNumber(sceneStartLevel) }
+    val currentChapter = remember(currentWorldNumber) {
+        LevelCatalog.CHAPTERS.find { it.chapterNumber == currentWorldNumber } ?: LevelCatalog.CHAPTERS[0]
+    }
+    val totalStarsEarned = remember(progressList, profile.highestUnlockedLevel) {
+        val trackedStars = progressList.sumOf { it.stars }
+        val minFallback = ((profile.highestUnlockedLevel - 1) * 2).coerceAtLeast(0)
+        maxOf(trackedStars, minFallback)
+    }
+    val activePlayLevel = profile.highestUnlockedLevel.coerceIn(1, 1000)
+    val activePlayGoalCaption = remember(activePlayLevel) {
+        val cfg = LevelCatalog.getLevel(activePlayLevel)
+        when (val obj = cfg.objective) {
+            is LevelObjective.TargetScore -> "Goal: ${obj.score} Pts"
+            is LevelObjective.ClearAllJelly -> "Goal: ${obj.total} Jelly"
+            is LevelObjective.CollectCandy -> "Goal: ${obj.count} ${simplifiedCandyColorName(obj.candyType)}"
         }
     }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(
-                        Color(0xFFFF80AB),
-                        Color(0xFFFF4081),
-                        Color(0xFF7C4DFF),
-                        Color(0xFF536DFE)
-                    )
-                )
-            )
-            .windowInsetsPadding(WindowInsets.safeDrawing)
+            .background(Color(0xFF5EB8FF))
+            .testTag("world_map_screen")
     ) {
-        Column(modifier = Modifier.fillMaxSize()) {
-            // Header Top Bar
-            WorldMapTopBar(
-                lives = profile.lives,
-                hasInfiniteLives = profile.hasInfiniteLives,
-                coins = profile.coins,
-                diamonds = profile.diamonds,
-                isVip = profile.isVipActive,
-                soundEnabled = profile.soundEnabled,
-                musicEnabled = profile.musicEnabled,
-                onBack = onBackToHome,
-                onToggleSound = { viewModel.toggleSound() },
-                onToggleMusic = { viewModel.toggleMusic() },
-                onOpenShop = { tab ->
-                    shopInitialTab = tab
+        // Layer 1: Full-Bleed Animated 3D Bonbon Bloom Candy Kingdom Roadmap
+        BonbonCandyKingdomScene(
+            sceneLevels = sceneLevels,
+            highestUnlockedLevel = profile.highestUnlockedLevel,
+            progressMap = progressMap,
+            onLevelTapped = { levelId, isUnlocked ->
+                SoundManager.playButtonClick()
+                if (isUnlocked) {
+                    roadmapTipMessage = null
+                    selectedLevelForDialog = levelId
+                } else {
+                    roadmapTipMessage = "🔒 Clear Level ${profile.highestUnlockedLevel} first to unlock Level $levelId!"
+                }
+            },
+            modifier = Modifier.fillMaxSize()
+        )
+
+        // Layer 2: Top Floating HUD (Avatar + Level + Hearts/Timer | BONBON BLOOM Crown Logo | Stars + Coins)
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .statusBarsPadding()
+                .displayCutoutPadding()
+                .padding(horizontal = 8.dp, vertical = 6.dp)
+                .align(Alignment.TopCenter)
+        ) {
+            BonbonRoadmapTopHud(
+                profile = profile,
+                totalStars = totalStarsEarned,
+                onBackToHome = onBackToHome,
+                onOpenLives = { showOutOfLivesDialog = true },
+                onSyncLifeRegeneration = { viewModel.syncLifeRegeneration(context) },
+                onOpenCoinsShop = {
+                    shopInitialTab = 3
                     showShopDialog = true
                 }
             )
 
-            // Fast Chapter Selector Pill Bar (20 Chapters)
-            androidx.compose.foundation.lazy.LazyRow(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                items(LevelCatalog.CHAPTERS.size) { idx ->
-                    val chap = LevelCatalog.CHAPTERS[idx]
-                    val isSelected = chap.chapterNumber == selectedChapterNum
-                    val isChapUnlocked = chap.startLevel <= profile.highestUnlockedLevel
-
-                    Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = when {
-                            isSelected -> Color(0xFFFFD54F)
-                            isChapUnlocked -> Color.White.copy(alpha = 0.22f)
-                            else -> Color.Black.copy(alpha = 0.3f)
-                        },
-                        border = androidx.compose.foundation.BorderStroke(
-                            1.dp,
-                            if (isSelected) Color(0xFFFF9100) else Color.White.copy(alpha = 0.35f)
-                        ),
-                        modifier = Modifier.clickable {
-                            SoundManager.playButtonClick()
-                            selectedChapterNum = chap.chapterNumber
-                        }
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(chap.emoji, fontSize = 13.sp)
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(
-                                text = "Ch ${chap.chapterNumber}",
-                                fontSize = 12.sp,
-                                fontWeight = if (isSelected) FontWeight.Black else FontWeight.Bold,
-                                color = if (isSelected) Color(0xFF3E2723) else Color.White
-                            )
-                            if (!isChapUnlocked) {
-                                Spacer(modifier = Modifier.width(3.dp))
-                                Text("🔒", fontSize = 10.sp)
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Chapter Title & Info Banner
-            Card(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 4.dp),
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = Color.White.copy(alpha = 0.18f))
-            ) {
-                Row(
+            // Compact inline locked-level toast banner (auto-hides)
+            roadmapTipMessage?.let { tip ->
+                Spacer(modifier = Modifier.height(6.dp))
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = Color(0xFF3E1C61).copy(alpha = 0.92f),
+                    border = BorderStroke(1.5.dp, Color(0xFFFFD54F)),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                        .padding(horizontal = 12.dp)
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 7.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                         Text(
-                            text = "${currentChapter.emoji} Chapter ${currentChapter.chapterNumber}: ${currentChapter.name}",
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.Black,
-                            color = Color.White
+                            text = tip,
+                            color = Color.White,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.weight(1f)
                         )
-                        Text(
-                            text = "Levels ${currentChapter.startLevel} – ${currentChapter.endLevel} • ${currentChapter.themeDescription}",
-                            fontSize = 11.sp,
-                            color = Color.White.copy(alpha = 0.85f),
-                            maxLines = 1
-                        )
-                    }
-
-                    if (profile.highestUnlockedLevel !in currentChapter.startLevel..currentChapter.endLevel) {
                         Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = Color(0xFF00E676),
+                            shape = RoundedCornerShape(10.dp),
+                            color = Color(0xFFFFD54F),
                             modifier = Modifier.clickable {
                                 SoundManager.playButtonClick()
-                                selectedChapterNum = LevelCatalog.getWorldNumber(profile.highestUnlockedLevel)
+                                roadmapTipMessage = null
+                                scenePageIndex = ((profile.highestUnlockedLevel - 1) / LEVELS_PER_CANDY_SCENE)
+                                    .coerceIn(0, maxScenePage)
                             }
                         ) {
                             Text(
-                                text = "Lvl ${profile.highestUnlockedLevel} ▶",
+                                text = "Jump ▶",
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Black,
-                                color = Color(0xFF1B5E20),
+                                color = Color(0xFF3E2723),
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                             )
                         }
                     }
                 }
             }
-
-            // Curated 50-Level Chapter Adventure Map Scroll View (Instant, Zero-Lag)
-            LazyColumn(
-                state = listState,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f)
-                    .padding(horizontal = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(18.dp),
-                reverseLayout = false
-            ) {
-                val levels = (currentChapter.startLevel..currentChapter.endLevel).toList()
-
-                itemsIndexed(levels) { index, levelId ->
-                    val isUnlocked = levelId <= profile.highestUnlockedLevel
-                    val isCurrent = levelId == profile.highestUnlockedLevel
-                    val progress = progressMap[levelId]
-
-                    // Smooth sinusoidal winding offset for Bonbon Bloom world path
-                    val horizontalShift = when (index % 6) {
-                        0 -> 0.dp
-                        1 -> 55.dp
-                        2 -> 85.dp
-                        3 -> 45.dp
-                        4 -> (-45).dp
-                        else -> (-75).dp
-                    }
-
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 3.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        LevelNode(
-                            levelId = levelId,
-                            isUnlocked = isUnlocked,
-                            isCurrent = isCurrent,
-                            stars = progress?.stars ?: 0,
-                            modifier = Modifier.offset(x = horizontalShift),
-                            onClick = {
-                                SoundManager.playButtonClick()
-                                if (isUnlocked) {
-                                    selectedLevelForDialog = levelId
-                                }
-                            }
-                        )
-                    }
-
-                    // Chapter End Reward Chest Node after final level of chapter
-                    if (levelId == currentChapter.endLevel) {
-                        Spacer(modifier = Modifier.height(10.dp))
-                        val isChapterCompleted = profile.highestUnlockedLevel > currentChapter.endLevel
-                        Card(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 8.dp)
-                                .clickable {
-                                    SoundManager.playLevelWin()
-                                },
-                            shape = RoundedCornerShape(18.dp),
-                            colors = CardDefaults.cardColors(
-                                containerColor = if (isChapterCompleted) Color(0xFFFFD54F) else Color.White.copy(alpha = 0.2f)
-                            )
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(14.dp),
-                                horizontalArrangement = Arrangement.Center,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(if (isChapterCompleted) "🏆" else "🎁", fontSize = 28.sp)
-                                Spacer(modifier = Modifier.width(10.dp))
-                                Column {
-                                    Text(
-                                        text = if (isChapterCompleted) "Chapter ${currentChapter.chapterNumber} Mastered!" else "Chapter ${currentChapter.chapterNumber} Reward Chest",
-                                        fontSize = 14.sp,
-                                        fontWeight = FontWeight.Black,
-                                        color = if (isChapterCompleted) Color(0xFF3E2723) else Color.White
-                                    )
-                                    Text(
-                                        text = if (isChapterCompleted) "+500 Coins & Special Boosters Claimed!" else "Complete all 50 levels to crack open chest!",
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.Medium,
-                                        color = if (isChapterCompleted) Color(0xFF5D4037) else Color.White.copy(alpha = 0.8f)
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Google Mobile Ads Banner
-            BannerAdView(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 6.dp)
-            )
         }
 
-        // Level Start Dialog
+        // Layer 3: Subtle Left/Right Trail Navigation Pagers (allows browsing all 1,000 levels smoothly)
+        if (scenePageIndex > 0) {
+            Surface(
+                shape = CircleShape,
+                color = Color(0xFF4A148C).copy(alpha = 0.72f),
+                border = BorderStroke(1.5.dp, Color.White.copy(alpha = 0.8f)),
+                modifier = Modifier
+                    .align(Alignment.CenterStart)
+                    .padding(start = 6.dp)
+                    .size(48.dp)
+                    .clickable {
+                        SoundManager.playButtonClick()
+                        scenePageIndex = (scenePageIndex - 1).coerceAtLeast(0)
+                    }
+                    .testTag("roadmap_prev_page_button")
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Text("◀", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Black)
+                }
+            }
+        }
+        if (scenePageIndex < maxScenePage) {
+            Surface(
+                shape = CircleShape,
+                color = Color(0xFF4A148C).copy(alpha = 0.72f),
+                border = BorderStroke(1.5.dp, Color.White.copy(alpha = 0.8f)),
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .padding(end = 6.dp)
+                    .size(48.dp)
+                    .clickable {
+                        SoundManager.playButtonClick()
+                        scenePageIndex = (scenePageIndex + 1).coerceAtMost(maxScenePage)
+                    }
+                    .testTag("roadmap_next_page_button")
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Text("▶", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Black)
+                }
+            }
+        }
+
+        // Layer 4: Bottom Floating Overlay (Flower Power Event + World Title | Glossy Purple PLAY! + Goal | Settings & Map)
+        BonbonRoadmapBottomOverlay(
+            worldNumber = currentChapter.chapterNumber,
+            worldName = currentChapter.name,
+            activeLevel = activePlayLevel,
+            goalCaption = activePlayGoalCaption,
+            isSafeMinorMode = ageState.disableRandomizedWheel,
+            onFlowerEventClick = {
+                SoundManager.playButtonClick()
+                showFlowerEventWheel = true
+            },
+            onPlayActiveLevel = {
+                SoundManager.playButtonClick()
+                val liveSnap = LifeRegenCalculator.compute(
+                    currentLives = profile.lives,
+                    maxLives = profile.maxLives,
+                    lastLifeUpdateMs = profile.lastLifeUpdate,
+                    hasInfiniteLives = profile.hasInfiniteLives
+                )
+                if (liveSnap.effectiveLives > 0 || liveSnap.hasInfiniteLives) {
+                    onLevelSelected(activePlayLevel)
+                } else {
+                    showOutOfLivesDialog = true
+                }
+            },
+            onOpenSettings = {
+                SoundManager.playButtonClick()
+                showSettingsDialog = true
+            },
+            onOpenMapChapters = {
+                SoundManager.playButtonClick()
+                showChaptersDrawer = true
+            },
+            modifier = Modifier
+                .fillMaxWidth()
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .displayCutoutPadding()
+                .padding(horizontal = 12.dp, vertical = 10.dp)
+        )
+
+        // --- Interactive Dialogs ---
+
         selectedLevelForDialog?.let { lvlId ->
             LevelPreviewDialog(
                 levelId = lvlId,
@@ -351,11 +347,10 @@ fun WorldMapScreen(
                     selectedLevelForDialog = null
                     onLevelSelected(lvlId)
                 },
-                onRefillLives = {
-                    viewModel.refillLives()
-                },
-                onRefillLivesFree = {
-                    viewModel.refillLivesFree()
+                onRefillLives = { viewModel.refillLives(context) },
+                onAddSingleLifeFree = {
+                    viewModel.addSingleLifeFromAd(context)
+                    android.widget.Toast.makeText(context, "❤️ +1 Free Heart added!", android.widget.Toast.LENGTH_SHORT).show()
                 },
                 onSkipLevel = {
                     viewModel.skipLevel(lvlId)
@@ -368,7 +363,28 @@ fun WorldMapScreen(
             )
         }
 
-        // Shop / Boosters & VIP Dialog
+        if (showOutOfLivesDialog) {
+            OutOfLivesDialog(
+                profile = profile,
+                activity = activity,
+                isSafeMinorMode = ageState.blockRealMoneyPurchases,
+                onDismiss = { showOutOfLivesDialog = false },
+                onWatchAdForOneLife = {
+                    viewModel.addSingleLifeFromAd(context)
+                    android.widget.Toast.makeText(context, "❤️ +1 Free Heart added!", android.widget.Toast.LENGTH_SHORT).show()
+                },
+                onRefillAllWithCoins = {
+                    viewModel.refillLives(context)
+                    android.widget.Toast.makeText(context, "❤️ All 5/5 Hearts Refilled!", android.widget.Toast.LENGTH_SHORT).show()
+                },
+                onOpenVipShop = {
+                    shopInitialTab = 0
+                    showShopDialog = true
+                },
+                onSyncLifeRegeneration = { viewModel.syncLifeRegeneration(context) }
+            )
+        }
+
         if (showShopDialog) {
             VipAndShopDialog(
                 profile = profile,
@@ -384,123 +400,315 @@ fun WorldMapScreen(
                 onBuyBoosterWithCoins = { booster, cost -> viewModel.buyBooster(booster, cost) },
                 onGrantFreeReward = { booster -> viewModel.grantBoosterReward(booster, 1) },
                 onAddFreeCoins = { amount -> viewModel.addCoins(amount) },
-                onRefillLivesFree = { viewModel.refillLivesFree() }
+                onRefillLivesFree = { viewModel.refillLivesFree(context) }
+            )
+        }
+
+        if (showFlowerEventWheel) {
+            LuckyWheelDialog(
+                profile = profile,
+                activity = activity,
+                onDismiss = { showFlowerEventWheel = false },
+                onClaimReward = { prizeIdx, callback -> viewModel.claimLuckyWheelReward(prizeIdx, callback) },
+                onGrantFreeSpin = { viewModel.grantFreeLuckySpin() }
+            )
+        }
+
+        if (showSettingsDialog) {
+            SettingsDialog(
+                profile = profile,
+                activity = activity,
+                onDismiss = { showSettingsDialog = false },
+                onToggleSound = { viewModel.toggleSound() },
+                onToggleMusic = { viewModel.toggleMusic() },
+                onToggleHaptics = { viewModel.toggleHaptics(it) },
+                onLanguageSelected = { viewModel.setLanguage(it) },
+                onReplayGameplayTrail = {
+                    PlayerEngagementManager.resetTutorialForReplay()
+                    showSettingsDialog = false
+                    onLevelSelected(1)
+                },
+                onDeleteMyData = {
+                    viewModel.deleteAccount { success, errorMsg ->
+                        if (!success) {
+                            android.widget.Toast.makeText(context, errorMsg ?: "Account deletion failed.", android.widget.Toast.LENGTH_LONG).show()
+                        }
+                    }
+                },
+                onSecretAdminUnlocked = if (BuildConfig.DEBUG) ({ viewModel.loginAsAdmin() }) else null,
+                onSandboxAddCoins = if (BuildConfig.DEBUG) ({ viewModel.addCoins(5000) }) else null,
+                onSandboxAddDiamonds = if (BuildConfig.DEBUG) ({ viewModel.addDiamonds(200) }) else null,
+                onSandboxRefillLives = if (BuildConfig.DEBUG) ({ viewModel.refillLivesFree() }) else null,
+                onSandboxGrantInfiniteLives = if (BuildConfig.DEBUG) ({ viewModel.grantInfiniteLives(2) }) else null,
+                onSandboxGrantBoosters = if (BuildConfig.DEBUG) ({ viewModel.grantAllBoosters(5) }) else null,
+                onSandboxUnlockAllLevels = if (BuildConfig.DEBUG) ({ viewModel.unlockLevels(1000) }) else null,
+                onSandboxRemoveAds = if (BuildConfig.DEBUG) ({ viewModel.grantSandboxRemoveAds() }) else null,
+                onSandboxGrantVip = if (BuildConfig.DEBUG) ({ viewModel.subscribeVip(7) }) else null
+            )
+        }
+
+        if (showChaptersDrawer) {
+            WorldChaptersPickerDialog(
+                currentChapterNum = currentChapter.chapterNumber,
+                highestUnlockedLevel = profile.highestUnlockedLevel,
+                progressMap = progressMap,
+                onSelectChapter = { chap ->
+                    scenePageIndex = ((chap.startLevel - 1) / LEVELS_PER_CANDY_SCENE).coerceIn(0, maxScenePage)
+                    showChaptersDrawer = false
+                },
+                onJumpToCurrent = {
+                    scenePageIndex = ((profile.highestUnlockedLevel - 1) / LEVELS_PER_CANDY_SCENE).coerceIn(0, maxScenePage)
+                    showChaptersDrawer = false
+                },
+                onDismiss = { showChaptersDrawer = false }
             )
         }
     }
 }
 
 @Composable
-fun WorldBanner(worldNum: Int, worldName: String) {
-    val worldGradients = listOf(
-        listOf(Color(0xFFFF80AB), Color(0xFFFF4081)),
-        listOf(Color(0xFF8D6E63), Color(0xFF4E342E)),
-        listOf(Color(0xFF80D8FF), Color(0xFF00B0FF)),
-        listOf(Color(0xFFFFD54F), Color(0xFFFF6D00)),
-        listOf(Color(0xFFB388FF), Color(0xFF651FFF))
-    )
-    val colors = worldGradients.getOrElse((worldNum - 1) % worldGradients.size) { worldGradients[0] }
-
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 8.dp),
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = Color.Transparent)
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(Brush.horizontalGradient(colors))
-                .padding(horizontal = 20.dp, vertical = 12.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(
-                    text = "WORLD $worldNum",
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = Color.White.copy(alpha = 0.85f),
-                    letterSpacing = 2.sp
+private fun BonbonRoadmapTopHud(
+    profile: UserProfile,
+    totalStars: Int,
+    onBackToHome: () -> Unit,
+    onOpenLives: () -> Unit,
+    onSyncLifeRegeneration: () -> Unit,
+    onOpenCoinsShop: () -> Unit
+) {
+    // Live debounced 30-minute heart recharge ticker
+    var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    var lastSyncedLives by remember(profile.lives, profile.lastLifeUpdate) { mutableIntStateOf(profile.lives) }
+    LaunchedEffect(profile.lives, profile.maxLives, profile.lastLifeUpdate, profile.hasInfiniteLives) {
+        nowMs = System.currentTimeMillis()
+        if (!profile.hasInfiniteLives && profile.lives < profile.maxLives) {
+            while (true) {
+                delay(1000L)
+                nowMs = System.currentTimeMillis()
+                val snap = LifeRegenCalculator.compute(
+                    currentLives = profile.lives,
+                    maxLives = profile.maxLives,
+                    lastLifeUpdateMs = profile.lastLifeUpdate,
+                    nowMs = nowMs,
+                    hasInfiniteLives = false
                 )
-                Text(
-                    text = worldName,
-                    fontSize = 20.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    color = Color.White
-                )
+                if (snap.effectiveLives > lastSyncedLives) {
+                    lastSyncedLives = snap.effectiveLives
+                    onSyncLifeRegeneration()
+                }
             }
         }
     }
-}
+    val lifeSnap = remember(profile.lives, profile.maxLives, profile.lastLifeUpdate, nowMs, profile.hasInfiniteLives) {
+        LifeRegenCalculator.compute(
+            currentLives = profile.lives,
+            maxLives = profile.maxLives,
+            lastLifeUpdateMs = profile.lastLifeUpdate,
+            nowMs = nowMs,
+            hasInfiniteLives = profile.hasInfiniteLives
+        )
+    }
+    val coinStr = remember(profile.coins) { NumberFormat.getIntegerInstance(Locale.US).format(profile.coins) }
 
-@Composable
-fun LevelNode(
-    levelId: Int,
-    isUnlocked: Boolean,
-    isCurrent: Boolean,
-    stars: Int,
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit
-) {
-    val infiniteTransition = rememberInfiniteTransition(label = "pulse_node")
-    val pulseScale by infiniteTransition.animateFloat(
-        initialValue = 1.0f,
-        targetValue = 1.15f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(650, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "pulse_scale"
-    )
-
-    Column(
-        modifier = modifier.clickable(enabled = isUnlocked, onClick = onClick),
-        horizontalAlignment = Alignment.CenterHorizontally
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.Top
     ) {
-        Box(
-            modifier = Modifier
-                .size(64.dp)
-                .scale(if (isCurrent) pulseScale else 1f)
-                .clip(CircleShape)
-                .background(
-                    when {
-                        isCurrent -> Brush.radialGradient(listOf(Color(0xFFFFEA00), Color(0xFFFF6D00)))
-                        isUnlocked -> Brush.radialGradient(listOf(Color(0xFF00E676), Color(0xFF00897B)))
-                        else -> Brush.radialGradient(listOf(Color(0xFF9E9E9E), Color(0xFF616161)))
-                    }
-                )
-                .border(
-                    width = 3.dp,
-                    color = if (isCurrent) Color.White else Color.White.copy(alpha = 0.6f),
-                    shape = CircleShape
-                ),
-            contentAlignment = Alignment.Center
+        // Left cluster: Avatar + Level Badge + Name AND Glossy Heart Pill with MM:SS underneath
+        Row(
+            verticalAlignment = Alignment.Top,
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
         ) {
-            if (isUnlocked) {
+            // Avatar with back tap (returns to Home cleanly)
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier
+                    .clickable {
+                        SoundManager.playButtonClick()
+                        onBackToHome()
+                    }
+                    .semantics { contentDescription = "Return to Home" }
+                    .testTag("world_map_back_avatar")
+            ) {
+                Box(modifier = Modifier.size(50.dp)) {
+                    Box(
+                        modifier = Modifier
+                            .size(48.dp)
+                            .shadow(4.dp, CircleShape)
+                            .clip(CircleShape)
+                            .background(Brush.verticalGradient(listOf(Color(0xFFF3E5F5), Color(0xFFCE93D8))))
+                            .border(2.5.dp, Color(0xFF8E24AA), CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(profile.avatarEmoji.ifBlank { "🍬" }, fontSize = 24.sp)
+                    }
+                    // Purple level badge at bottom-right of avatar
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .size(22.dp)
+                            .clip(CircleShape)
+                            .background(Color(0xFF8E24AA))
+                            .border(1.5.dp, Color.White, CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "${profile.highestUnlockedLevel}",
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.Black,
+                            color = Color.White,
+                            maxLines = 1
+                        )
+                    }
+                }
                 Text(
-                    text = "$levelId",
-                    fontSize = 22.sp,
+                    text = "◀ ${profile.username.ifBlank { "Player" }.take(8)}",
+                    fontSize = 10.sp,
                     fontWeight = FontWeight.ExtraBold,
-                    color = Color.White
+                    color = Color(0xFF2D1048),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
-            } else {
-                Text(text = "🔒", fontSize = 20.sp)
+            }
+
+            // Glossy Heart Pill + Timer directly underneath
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier
+                    .padding(top = 4.dp)
+                    .clickable {
+                        SoundManager.playButtonClick()
+                        onOpenLives()
+                    }
+                    .testTag("world_map_hearts_pill")
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = Color(0xFF6B3D7A).copy(alpha = 0.88f),
+                    border = BorderStroke(1.5.dp, Color.White.copy(alpha = 0.85f)),
+                    shadowElevation = 3.dp
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(if (lifeSnap.effectiveLives == 0 && !lifeSnap.hasInfiniteLives) "💔" else "❤️", fontSize = 14.sp)
+                        Spacer(modifier = Modifier.width(3.dp))
+                        Text(
+                            text = if (lifeSnap.hasInfiniteLives) "♾️ VIP" else "${lifeSnap.effectiveLives}/${lifeSnap.maxLives}",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Black,
+                            color = Color.White
+                        )
+                    }
+                }
+                if (!lifeSnap.hasInfiniteLives && !lifeSnap.isFull) {
+                    Text(
+                        text = LifeRegenCalculator.formatMmSs(lifeSnap.msUntilNextLife),
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.Black,
+                        color = Color(0xFF3E1C61),
+                        modifier = Modifier
+                            .padding(top = 2.dp)
+                            .testTag("world_map_heart_countdown")
+                    )
+                }
             }
         }
 
-        // Stars below node
-        if (isUnlocked) {
-            Row(
-                modifier = Modifier.padding(top = 4.dp),
-                horizontalArrangement = Arrangement.Center
+        // Center: Stacked BONBON BLOOM Candy Logo with golden crown
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            modifier = Modifier.padding(top = 2.dp)
+        ) {
+            Text("👑", fontSize = 11.sp, modifier = Modifier.offset(y = 4.dp))
+            Box {
+                Text(
+                    text = "BONBON",
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.Black,
+                    color = Color(0xFF4A148C),
+                    letterSpacing = 0.8.sp,
+                    modifier = Modifier.offset(x = 1.2.dp, y = 1.5.dp)
+                )
+                Text(
+                    text = "BONBON",
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.Black,
+                    color = Color(0xFFFF80AB),
+                    letterSpacing = 0.8.sp
+                )
+            }
+            Box(modifier = Modifier.offset(y = (-4).dp)) {
+                Text(
+                    text = "BLOOM",
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Black,
+                    color = Color(0xFF4A148C),
+                    letterSpacing = 1.sp,
+                    modifier = Modifier.offset(x = 1.2.dp, y = 1.5.dp)
+                )
+                Text(
+                    text = "BLOOM",
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Black,
+                    color = Color(0xFFFFEA00),
+                    letterSpacing = 1.sp
+                )
+            }
+        }
+
+        // Right cluster: Stacked glossy Star Pill & Coin Pill (matching reference!)
+        Column(
+            horizontalAlignment = Alignment.End,
+            verticalArrangement = Arrangement.spacedBy(5.dp),
+            modifier = Modifier.padding(top = 4.dp)
+        ) {
+            // Star Pill
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = Color(0xFF6B3D7A).copy(alpha = 0.88f),
+                border = BorderStroke(1.5.dp, Color.White.copy(alpha = 0.85f)),
+                shadowElevation = 3.dp
             ) {
-                repeat(3) { starIndex ->
-                    val isEarned = starIndex < stars
+                Row(
+                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("⭐", fontSize = 13.sp)
+                    Spacer(modifier = Modifier.width(4.dp))
                     Text(
-                        text = if (isEarned) "⭐" else "☆",
+                        text = "$totalStars",
                         fontSize = 12.sp,
-                        color = if (isEarned) Color(0xFFFFD700) else Color.White.copy(alpha = 0.4f)
+                        fontWeight = FontWeight.Black,
+                        color = Color.White
+                    )
+                }
+            }
+            // Coin Pill
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = Color(0xFF6B3D7A).copy(alpha = 0.88f),
+                border = BorderStroke(1.5.dp, Color.White.copy(alpha = 0.85f)),
+                shadowElevation = 3.dp,
+                modifier = Modifier
+                    .clickable {
+                        SoundManager.playButtonClick()
+                        onOpenCoinsShop()
+                    }
+                    .testTag("world_map_coins_pill")
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("🪙", fontSize = 13.sp)
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(
+                        text = coinStr,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Black,
+                        color = Color.White
                     )
                 }
             }
@@ -509,126 +717,299 @@ fun LevelNode(
 }
 
 @Composable
-fun WorldMapTopBar(
-    lives: Int,
-    hasInfiniteLives: Boolean,
-    coins: Int,
-    diamonds: Int,
-    isVip: Boolean,
-    soundEnabled: Boolean,
-    musicEnabled: Boolean,
-    onBack: () -> Unit,
-    onToggleSound: () -> Unit,
-    onToggleMusic: () -> Unit,
-    onOpenShop: (Int) -> Unit
+private fun BonbonRoadmapBottomOverlay(
+    worldNumber: Int,
+    worldName: String,
+    activeLevel: Int,
+    goalCaption: String,
+    isSafeMinorMode: Boolean,
+    onFlowerEventClick: () -> Unit,
+    onPlayActiveLevel: () -> Unit,
+    onOpenSettings: () -> Unit,
+    onOpenMapChapters: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 10.dp, vertical = 8.dp),
+        modifier = modifier,
         horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
+        verticalAlignment = Alignment.Bottom
     ) {
-        // Back Button
-        Surface(
-            shape = CircleShape,
-            color = Color.White.copy(alpha = 0.25f),
-            modifier = Modifier.size(38.dp)
+        // Left: Flower Power Event circular medallion + World Title
+        Column(
+            horizontalAlignment = Alignment.Start,
+            modifier = Modifier.weight(0.95f)
         ) {
-            IconButton(onClick = onBack) {
-                Text("◀", fontSize = 16.sp, color = Color.White)
+            Box(
+                modifier = Modifier
+                    .size(54.dp)
+                    .shadow(6.dp, CircleShape)
+                    .clip(CircleShape)
+                    .background(Brush.radialGradient(listOf(Color(0xFFAB47BC), Color(0xFF4A148C))))
+                    .border(2.5.dp, Color(0xFFFFD54F), CircleShape)
+                    .clickable(onClick = onFlowerEventClick)
+                    .semantics { contentDescription = "Open Flower Power Event" }
+                    .testTag("world_map_flower_event_button"),
+                contentAlignment = Alignment.Center
+            ) {
+                Text("🌸", fontSize = 26.sp)
+            }
+            Text(
+                text = if (isSafeMinorMode) "Daily Bonus" else "Flower Power",
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Black,
+                color = Color.White,
+                modifier = Modifier
+                    .padding(top = 2.dp)
+                    .background(Color(0xFF3E1C61).copy(alpha = 0.72f), RoundedCornerShape(6.dp))
+                    .padding(horizontal = 5.dp, vertical = 1.dp)
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = "World $worldNumber",
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Black,
+                color = Color.White
+            )
+            Text(
+                text = "$worldNumber: $worldName",
+                fontSize = 10.5.sp,
+                fontWeight = FontWeight.ExtraBold,
+                color = Color(0xFFFFF8E1),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+
+        // Center: Glossy 3D Purple PLAY! Level N Pill + Goal Caption
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            modifier = Modifier
+                .weight(1.3f)
+                .padding(horizontal = 4.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(62.dp)
+                    .shadow(10.dp, RoundedCornerShape(22.dp))
+                    .clip(RoundedCornerShape(22.dp))
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(
+                                Color(0xFFF48FB1),
+                                Color(0xFFCE54EB),
+                                Color(0xFF8E24AA),
+                                Color(0xFF5E1782)
+                            )
+                        )
+                    )
+                    .border(2.5.dp, Color.White, RoundedCornerShape(22.dp))
+                    .clickable(onClick = onPlayActiveLevel)
+                    .testTag("world_map_play_cta_button"),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(
+                        text = "PLAY!",
+                        fontSize = 22.sp,
+                        fontWeight = FontWeight.Black,
+                        color = Color.White,
+                        letterSpacing = 1.sp
+                    )
+                    Text(
+                        text = "Level $activeLevel",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = Color(0xFFFFF59D)
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.height(4.dp))
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = Color(0xFF2D1048).copy(alpha = 0.72f)
+            ) {
+                Text(
+                    text = "🏆 $goalCaption",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = Color(0xFFFFF8E1),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                )
             }
         }
 
-        // Lives, Coins & Diamonds
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            // Lives
-            Surface(
-                shape = RoundedCornerShape(18.dp),
-                color = Color.White.copy(alpha = 0.92f),
-                modifier = Modifier.clickable { onOpenShop(0) }
+        // Right: Glossy Lavender Settings & Map Buttons resting over bottom-right clouds
+        Column(
+            horizontalAlignment = Alignment.End,
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.weight(0.65f)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(48.dp)
+                    .shadow(6.dp, RoundedCornerShape(14.dp))
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(Brush.verticalGradient(listOf(Color(0xFFB39DDB), Color(0xFF7E57C2))))
+                    .border(2.dp, Color.White, RoundedCornerShape(14.dp))
+                    .clickable(onClick = onOpenSettings)
+                    .semantics { contentDescription = "Open Settings" }
+                    .testTag("world_map_settings_button"),
+                contentAlignment = Alignment.Center
             ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("❤️", fontSize = 14.sp)
-                    Spacer(modifier = Modifier.width(3.dp))
-                    Text(
-                        text = if (hasInfiniteLives) "♾️ VIP" else "$lives/5",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = Color(0xFFD81B60)
-                    )
-                }
+                Text("⚙️", fontSize = 22.sp)
             }
 
-            // Coins
-            Surface(
-                shape = RoundedCornerShape(18.dp),
-                color = Color.White.copy(alpha = 0.92f),
-                modifier = Modifier.clickable { onOpenShop(3) }
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
-                    verticalAlignment = Alignment.CenterVertically
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Box(
+                    modifier = Modifier
+                        .size(48.dp)
+                        .shadow(6.dp, RoundedCornerShape(14.dp))
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(Brush.verticalGradient(listOf(Color(0xFFB39DDB), Color(0xFF7E57C2))))
+                        .border(2.dp, Color.White, RoundedCornerShape(14.dp))
+                        .clickable(onClick = onOpenMapChapters)
+                        .semantics { contentDescription = "Open World Chapters Map" }
+                        .testTag("world_map_chapters_button"),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Text("🟡", fontSize = 14.sp)
-                    Spacer(modifier = Modifier.width(3.dp))
-                    Text(
-                        text = "$coins",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = Color(0xFFF57F17)
-                    )
-                    Spacer(modifier = Modifier.width(2.dp))
-                    Text("+", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFF00897B))
+                    Text("🗺️", fontSize = 22.sp)
                 }
-            }
-
-            // Diamonds
-            Surface(
-                shape = RoundedCornerShape(18.dp),
-                color = Color(0xFF004D40),
-                modifier = Modifier.clickable { onOpenShop(1) }
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("💎", fontSize = 14.sp)
-                    Spacer(modifier = Modifier.width(3.dp))
-                    Text(
-                        text = "$diamonds",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = Color(0xFF18FFFF)
-                    )
-                    Spacer(modifier = Modifier.width(2.dp))
-                    Text("+", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.White)
-                }
+                Text(
+                    text = "Map",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Black,
+                    color = Color(0xFF3E1C61)
+                )
             }
         }
+    }
+}
 
-        // Audio controls
-        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            Surface(
-                shape = CircleShape,
-                color = if (soundEnabled) Color(0xFF00E676) else Color.White.copy(alpha = 0.25f),
-                modifier = Modifier.size(34.dp)
-            ) {
-                IconButton(onClick = onToggleSound) {
-                    Text(if (soundEnabled) "🔊" else "🔇", fontSize = 14.sp)
+@Composable
+private fun WorldChaptersPickerDialog(
+    currentChapterNum: Int,
+    highestUnlockedLevel: Int,
+    progressMap: Map<Int, LevelProgress>,
+    onSelectChapter: (ChapterInfo) -> Unit,
+    onJumpToCurrent: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    Dialog(onDismissRequest = onDismiss) {
+        Card(
+            shape = RoundedCornerShape(26.dp),
+            colors = CardDefaults.cardColors(containerColor = Color(0xFF28124D)),
+            modifier = Modifier
+                .fillMaxWidth()
+                .widthIn(max = 480.dp)
+                .heightIn(max = 560.dp)
+                .testTag("world_chapters_picker_dialog")
+        ) {
+            Column(modifier = Modifier.padding(18.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column {
+                        Text(
+                            text = "🗺️ CANDY KINGDOM WORLDS",
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Black,
+                            color = Color(0xFFFFD54F)
+                        )
+                        Text(
+                            text = "1,000 Levels • 20 Chapters",
+                            fontSize = 11.5.sp,
+                            color = Color(0xFFCE93D8)
+                        )
+                    }
+                    TextButton(onClick = onDismiss) {
+                        Text("Close", color = Color.White, fontWeight = FontWeight.Bold)
+                    }
                 }
-            }
 
-            Surface(
-                shape = CircleShape,
-                color = if (musicEnabled) Color(0xFFFF4081) else Color.White.copy(alpha = 0.25f),
-                modifier = Modifier.size(34.dp)
-            ) {
-                IconButton(onClick = onToggleMusic) {
-                    Text(if (musicEnabled) "🎵" else "🔕", fontSize = 14.sp)
+                Spacer(modifier = Modifier.height(8.dp))
+
+                Button(
+                    onClick = onJumpToCurrent,
+                    shape = RoundedCornerShape(16.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF00E676)),
+                    modifier = Modifier.fillMaxWidth().height(46.dp)
+                ) {
+                    Text(
+                        text = "🎯 Jump to Current Level ($highestUnlockedLevel)",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Black,
+                        color = Color(0xFF0A2E14)
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                LazyColumn(
+                    modifier = Modifier.weight(1f, fill = false),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    items(LevelCatalog.CHAPTERS, key = { it.chapterNumber }) { chap ->
+                        val isSelected = chap.chapterNumber == currentChapterNum
+                        val isUnlocked = chap.startLevel <= highestUnlockedLevel
+                        val starsInChap = (chap.startLevel..chap.endLevel).sumOf { progressMap[it]?.stars ?: 0 }
+
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = when {
+                                isSelected -> Color(0xFF6A1B9A)
+                                isUnlocked -> Color(0xFF391C66)
+                                else -> Color(0xFF1F0F3B)
+                            },
+                            border = BorderStroke(
+                                width = if (isSelected) 2.dp else 1.dp,
+                                color = if (isSelected) Color(0xFFFFD54F) else Color.White.copy(alpha = 0.2f)
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    SoundManager.playButtonClick()
+                                    onSelectChapter(chap)
+                                }
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                                    Text(chap.emoji, fontSize = 22.sp)
+                                    Spacer(modifier = Modifier.width(10.dp))
+                                    Column {
+                                        Text(
+                                            text = "World ${chap.chapterNumber}: ${chap.name}",
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = Color.White,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = "Levels ${chap.startLevel}–${chap.endLevel} • ⭐ $starsInChap/150",
+                                            fontSize = 11.sp,
+                                            color = Color(0xFFE1BEE7)
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = if (isUnlocked) "▶" else "🔒",
+                                    fontSize = 14.sp,
+                                    color = if (isUnlocked) Color(0xFFFFD54F) else Color(0xFF90A4AE)
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -638,30 +1019,75 @@ fun WorldMapTopBar(
 @Composable
 fun LevelPreviewDialog(
     levelId: Int,
-    profile: com.example.data.UserProfile,
+    profile: UserProfile,
     progress: LevelProgress?,
     activity: Activity?,
     onDismiss: () -> Unit,
     onPlay: () -> Unit,
     onRefillLives: () -> Unit,
-    onRefillLivesFree: () -> Unit,
+    onAddSingleLifeFree: () -> Unit,
     onSkipLevel: () -> Unit,
     onOpenDiamonds: () -> Unit
 ) {
-    val level = remember(levelId) { LevelCatalog.getLevel(levelId) }
-    val playerLives = profile.lives
-    val hasInfiniteLives = profile.hasInfiniteLives
+    val engagementSnapshot by PlayerEngagementManager.state.collectAsState()
+    val previewDifficulty = remember(
+        levelId,
+        engagementSnapshot.winStreak,
+        engagementSnapshot.hardModeEnabled,
+        engagementSnapshot.masteryRating,
+        engagementSnapshot.dominantClearsCount
+    ) {
+        PlayerEngagementManager.previewDifficultyForLevel(levelId)
+    }
+    val level = remember(levelId, previewDifficulty) {
+        AdaptiveDifficultyDirector.applyDifficultyToLevelConfig(
+            LevelCatalog.getLevel(levelId),
+            previewDifficulty
+        )
+    }
+    val liveSnap = remember(profile.lives, profile.maxLives, profile.lastLifeUpdate, profile.hasInfiniteLives) {
+        LifeRegenCalculator.compute(
+            currentLives = profile.lives,
+            maxLives = profile.maxLives,
+            lastLifeUpdateMs = profile.lastLifeUpdate,
+            hasInfiniteLives = profile.hasInfiniteLives
+        )
+    }
+    val playerLives = liveSnap.effectiveLives
+    val hasInfiniteLives = liveSnap.hasInfiniteLives
 
     Dialog(onDismissRequest = onDismiss) {
         Card(
             shape = RoundedCornerShape(28.dp),
             colors = CardDefaults.cardColors(containerColor = Color.White),
-            modifier = Modifier.fillMaxWidth().padding(16.dp)
+            modifier = Modifier.fillMaxWidth().widthIn(max = 480.dp).padding(16.dp)
         ) {
             Column(
-                modifier = Modifier.padding(24.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(24.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = Color(0xFFFFEBEE),
+                    modifier = Modifier.padding(bottom = 6.dp)
+                ) {
+                    Text(
+                        text = LevelCatalog.getDifficultyLabel(levelId),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = Color(0xFFC2185B),
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                    )
+                }
+                if (previewDifficulty.badgeText.isNotBlank()) {
+                    DynamicDifficultyBanner(
+                        profile = previewDifficulty,
+                        modifier = Modifier.padding(bottom = 8.dp)
+                    )
+                }
                 Text(
                     text = "LEVEL $levelId",
                     fontSize = 28.sp,
@@ -675,9 +1101,9 @@ fun LevelPreviewDialog(
                     color = Color.Gray
                 )
 
-                Spacer(modifier = Modifier.height(16.dp))
+                Spacer(modifier = Modifier.height(14.dp))
 
-                // Target Objective Display
+                // Clear Simplified Target Display (Candy Icon + Plain Color Name)
                 Surface(
                     shape = RoundedCornerShape(16.dp),
                     color = Color(0xFFF3E5F5),
@@ -687,17 +1113,32 @@ fun LevelPreviewDialog(
                         modifier = Modifier.padding(16.dp),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        Text("OBJECTIVE", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFF8E24AA))
-                        Spacer(modifier = Modifier.height(6.dp))
+                        Text("LEVEL GOAL", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFF8E24AA))
+                        Spacer(modifier = Modifier.height(8.dp))
                         when (val obj = level.objective) {
                             is LevelObjective.TargetScore -> {
-                                Text("🎯 Score ${obj.score} Points", fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                                Text("🏆 Score ${obj.score} Points", fontSize = 17.sp, fontWeight = FontWeight.Black, color = Color(0xFF4A148C))
                             }
                             is LevelObjective.ClearAllJelly -> {
-                                Text("🍮 Clear All ${obj.total} Jelly Tiles", fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                                Text("🍮 Clear ${obj.total} Jelly Tiles", fontSize = 17.sp, fontWeight = FontWeight.Black, color = Color(0xFFC2185B))
                             }
                             is LevelObjective.CollectCandy -> {
-                                Text("🍬 Collect ${obj.count} ${obj.candyType.name} Candies", fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.Center
+                                ) {
+                                    CandyView(
+                                        candy = Candy(id = -1, type = obj.candyType),
+                                        modifier = Modifier.size(34.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = "Collect ${obj.count} ${simplifiedCandyColorName(obj.candyType)}",
+                                        fontSize = 17.sp,
+                                        fontWeight = FontWeight.Black,
+                                        color = Color(0xFF3E1C61)
+                                    )
+                                }
                             }
                         }
                         Spacer(modifier = Modifier.height(4.dp))
@@ -707,7 +1148,6 @@ fun LevelPreviewDialog(
 
                 Spacer(modifier = Modifier.height(16.dp))
 
-                // Stars and High Score
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceEvenly
@@ -732,38 +1172,36 @@ fun LevelPreviewDialog(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(24.dp))
+                Spacer(modifier = Modifier.height(20.dp))
 
                 if (playerLives > 0 || hasInfiniteLives) {
                     Button(
                         onClick = onPlay,
                         modifier = Modifier.fillMaxWidth().height(56.dp),
                         shape = RoundedCornerShape(28.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF00E676))
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF8E24AA))
                     ) {
                         Text(
-                            text = if (hasInfiniteLives) "PLAY (♾️ VIP FREE)" else "PLAY (-1 ❤️)",
-                            fontSize = 18.sp,
-                            fontWeight = FontWeight.Bold,
+                            text = if (hasInfiniteLives) "PLAY! ▶ (♾️ VIP)" else "PLAY! ▶ (Win = Keep ❤️)",
+                            fontSize = 17.sp,
+                            fontWeight = FontWeight.Black,
                             color = Color.White
                         )
                     }
                 } else {
                     Column(
                         modifier = Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        Button(
-                            onClick = onRefillLives,
-                            modifier = Modifier.fillMaxWidth().height(48.dp),
-                            shape = RoundedCornerShape(24.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFF9100))
-                        ) {
-                            Text("Refill 5 ❤️ (100 🟡)", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Color.White)
-                        }
-
+                        Text(
+                            text = "💔 0/5 Hearts • Next ❤️ in ${LifeRegenCalculator.formatMmSs(liveSnap.msUntilNextLife)}",
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = Color(0xFFC2185B)
+                        )
                         val previewContext = LocalContext.current
-                        val previewAdMsg = previewContext.getString(com.example.R.string.bonbon_ad_unavailable)
+                        val previewAdMsg = previewContext.getString(R.string.bonbon_ad_unavailable)
                         Button(
                             onClick = {
                                 val act = activity ?: com.example.auth.GoogleAuthManager.findActivity(previewContext)
@@ -772,7 +1210,7 @@ fun LevelPreviewDialog(
                                         activity = act,
                                         onRewardEarned = {
                                             SoundManager.playLevelWin()
-                                            onRefillLivesFree()
+                                            onAddSingleLifeFree()
                                         },
                                         onUnavailable = {
                                             android.widget.Toast.makeText(previewContext, previewAdMsg, android.widget.Toast.LENGTH_SHORT).show()
@@ -786,15 +1224,23 @@ fun LevelPreviewDialog(
                             shape = RoundedCornerShape(24.dp),
                             colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF673AB7))
                         ) {
-                            Text("📺 Watch Ad: Refill 5 ❤️ (FREE)", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                            Text("📺 Watch Ad: +1 Free Heart ❤️", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Color(0xFFFFD54F))
+                        }
+
+                        Button(
+                            onClick = onRefillLives,
+                            modifier = Modifier.fillMaxWidth().height(48.dp),
+                            shape = RoundedCornerShape(24.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFF9100))
+                        ) {
+                            Text("🪙 Refill All 5 ❤️ (100 🟡)", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Color.White)
                         }
                     }
                 }
 
-                // High-Value Diamond Perk: Skip Level
                 if (levelId == profile.highestUnlockedLevel && levelId < 100) {
                     Spacer(modifier = Modifier.height(8.dp))
-                    androidx.compose.material3.OutlinedButton(
+                    OutlinedButton(
                         onClick = {
                             if (profile.diamonds >= 30) {
                                 onSkipLevel()
@@ -802,8 +1248,8 @@ fun LevelPreviewDialog(
                                 onOpenDiamonds()
                             }
                         },
-                        modifier = Modifier.fillMaxWidth().height(44.dp),
-                        shape = RoundedCornerShape(22.dp),
+                        modifier = Modifier.fillMaxWidth().height(48.dp),
+                        shape = RoundedCornerShape(24.dp),
                         colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFF00B0FF))
                     ) {
                         Text(
@@ -814,194 +1260,6 @@ fun LevelPreviewDialog(
                     }
                 }
             }
-        }
-    }
-}
-
-@Composable
-fun ShopDialog(
-    profile: com.example.data.UserProfile,
-    activity: Activity?,
-    onDismiss: () -> Unit,
-    onBuyBooster: (com.example.game.BoosterType, Int) -> Unit,
-    onGrantFreeReward: (com.example.game.BoosterType) -> Unit,
-    onAddFreeCoins: (Int) -> Unit,
-    onRefillLivesFree: () -> Unit
-) {
-    Dialog(onDismissRequest = onDismiss) {
-        Card(
-            shape = RoundedCornerShape(28.dp),
-            colors = CardDefaults.cardColors(containerColor = Color.White),
-            modifier = Modifier.fillMaxWidth().padding(12.dp)
-        ) {
-            Column(
-                modifier = Modifier.padding(20.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                Text("CANDY SHOP & REWARDS", fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFFD81B60))
-                Text("Your Coins: ${profile.coins} 🟡 | Lives: ${profile.lives} ❤️", fontSize = 13.sp, color = Color.Gray)
-
-                Spacer(modifier = Modifier.height(14.dp))
-
-                // Watch Ad Free Rewards Section
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = Color(0xFFF3E5F5),
-                    modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp)
-                ) {
-                    Column(modifier = Modifier.padding(12.dp)) {
-                        Text(
-                            text = "🎁 FREE REWARDS VIA GOOGLE ADS",
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = Color(0xFF6A1B9A)
-                        )
-                        Spacer(modifier = Modifier.height(8.dp))
-                        val shopContext = LocalContext.current
-                        val shopAdMsg = shopContext.getString(com.example.R.string.bonbon_ad_unavailable)
-                        fun showAdReward(onEarned: () -> Unit) {
-                            val act = activity ?: com.example.auth.GoogleAuthManager.findActivity(shopContext)
-                            if (act != null) {
-                                AdManager.showRewarded(
-                                    activity = act,
-                                    onRewardEarned = {
-                                        SoundManager.playLevelWin()
-                                        onEarned()
-                                    },
-                                    onUnavailable = {
-                                        android.widget.Toast.makeText(shopContext, shopAdMsg, android.widget.Toast.LENGTH_SHORT).show()
-                                    }
-                                )
-                            } else {
-                                android.widget.Toast.makeText(shopContext, shopAdMsg, android.widget.Toast.LENGTH_SHORT).show()
-                            }
-                        }
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Button(
-                                onClick = { showAdReward { onAddFreeCoins(150) } },
-                                modifier = Modifier.weight(1f).height(42.dp),
-                                shape = RoundedCornerShape(21.dp),
-                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFFB300))
-                            ) {
-                                Text("📺 +150 🟡", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color.White)
-                            }
-
-                            Button(
-                                onClick = { showAdReward { onRefillLivesFree() } },
-                                modifier = Modifier.weight(1f).height(42.dp),
-                                shape = RoundedCornerShape(21.dp),
-                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE91E63))
-                            ) {
-                                Text("📺 Full 5 ❤️", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color.White)
-                            }
-                        }
-
-                        Spacer(modifier = Modifier.height(6.dp))
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Button(
-                                onClick = { showAdReward { onGrantFreeReward(BoosterType.Hammer) } },
-                                modifier = Modifier.weight(1f).height(42.dp),
-                                shape = RoundedCornerShape(21.dp),
-                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF7E57C2))
-                            ) {
-                                Text("📺 +1 🔨", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color.White)
-                            }
-
-                            Button(
-                                onClick = { showAdReward { onGrantFreeReward(BoosterType.ColorBlast) } },
-                                modifier = Modifier.weight(1f).height(42.dp),
-                                shape = RoundedCornerShape(21.dp),
-                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF26A69A))
-                            ) {
-                                Text("📺 +1 🌈", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color.White)
-                            }
-                        }
-                    }
-                }
-
-                // Coin Shop Items
-                ShopItemRow(
-                    icon = "🔨",
-                    name = "Lollipop Hammer (x3)",
-                    cost = 150,
-                    canAfford = profile.coins >= 150,
-                    onBuy = { onBuyBooster(com.example.game.BoosterType.Hammer, 150) }
-                )
-                ShopItemRow(
-                    icon = "🔄",
-                    name = "Free Shuffle (x3)",
-                    cost = 100,
-                    canAfford = profile.coins >= 100,
-                    onBuy = { onBuyBooster(com.example.game.BoosterType.Shuffle, 100) }
-                )
-                ShopItemRow(
-                    icon = "🌈",
-                    name = "Color Blast (x2)",
-                    cost = 200,
-                    canAfford = profile.coins >= 200,
-                    onBuy = { onBuyBooster(com.example.game.BoosterType.ColorBlast, 200) }
-                )
-                ShopItemRow(
-                    icon = "➕",
-                    name = "Extra +5 Moves (x3)",
-                    cost = 120,
-                    canAfford = profile.coins >= 120,
-                    onBuy = { onBuyBooster(com.example.game.BoosterType.ExtraMoves, 120) }
-                )
-
-                Spacer(modifier = Modifier.height(14.dp))
-
-                Button(
-                    onClick = onDismiss,
-                    modifier = Modifier.fillMaxWidth().height(46.dp),
-                    shape = RoundedCornerShape(23.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE0E0E0))
-                ) {
-                    Text("Close", color = Color.Black, fontWeight = FontWeight.Bold)
-                }
-            }
-        }
-    }
-}
-
-@Composable
-fun ShopItemRow(
-    icon: String,
-    name: String,
-    cost: Int,
-    canAfford: Boolean,
-    onBuy: () -> Unit
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 8.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(icon, fontSize = 24.sp, modifier = Modifier.padding(end = 8.dp))
-            Text(name, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-        }
-
-        Button(
-            onClick = onBuy,
-            enabled = canAfford,
-            shape = RoundedCornerShape(16.dp),
-            colors = ButtonDefaults.buttonColors(
-                containerColor = Color(0xFFFF9100),
-                disabledContainerColor = Color.LightGray
-            )
-        ) {
-            Text("$cost 🟡", fontSize = 13.sp, fontWeight = FontWeight.Bold)
         }
     }
 }

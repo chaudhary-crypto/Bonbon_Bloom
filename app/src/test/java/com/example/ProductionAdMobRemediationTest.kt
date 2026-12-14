@@ -44,6 +44,15 @@ class ProductionAdMobRemediationTest {
         assertTrue(AdManager.INTERSTITIAL_AD_UNIT_ID.isNotEmpty())
         assertTrue(AdManager.REWARDED_INTERSTITIAL_AD_UNIT_ID.isNotEmpty())
         assertTrue(AdManager.REWARDED_AD_UNIT_ID.isNotEmpty())
+
+        // Test-ad build detection ensures release staging APKs/AABs compiled with Google Test IDs serve test ads
+        assertTrue(AdManager.isBuiltWithTestAdIds)
+        assertTrue(AdManager.supportsTestAdsMode)
+        assertTrue(AdManager.isTestAdsMode.value)
+        assertEquals(AdManager.TEST_BANNER_AD_UNIT_ID, AdManager.currentBannerAdUnitId)
+        assertEquals(AdManager.TEST_INTERSTITIAL_AD_UNIT_ID, AdManager.currentInterstitialAdUnitId)
+        assertEquals(AdManager.TEST_REWARDED_AD_UNIT_ID, AdManager.currentRewardedAdUnitId)
+        assertEquals(AdManager.TEST_REWARDED_INTERSTITIAL_AD_UNIT_ID, AdManager.currentRewardedInterstitialAdUnitId)
     }
 
     @Test

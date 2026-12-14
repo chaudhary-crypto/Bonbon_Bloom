@@ -20,15 +20,17 @@ class FirestoreRulesTest : FirestoreEmulatorTestBase() {
         "email" to "${username.lowercase()}@test.com",
         "authProvider" to "GOOGLE",
         "highestUnlockedLevel" to 1,
-        "coins" to 500,
-        "diamonds" to 25,
+        "coins" to 15,
+        "diamonds" to 1,
         "lives" to 5,
-        "hammerCount" to 3,
-        "shuffleCount" to 2,
-        "colorBlastCount" to 2,
-        "extraMovesCount" to 2,
-        "magicWandCount" to 1,
-        "cosmicBlastCount" to 1,
+        "piggyBankCoins" to 0,
+        "hammerCount" to 1,
+        "shuffleCount" to 0,
+        "colorBlastCount" to 0,
+        "extraMovesCount" to 0,
+        "magicWandCount" to 0,
+        "cosmicBlastCount" to 0,
+        "freeLuckySpinsCount" to 1,
         "isVipSubscribed" to false,
         "vipExpiryTimestamp" to 0L,
         "hasRemovedAds" to false,
@@ -51,12 +53,14 @@ class FirestoreRulesTest : FirestoreEmulatorTestBase() {
             docRef.set(validInitialPayload("Alice")).await()
         }
 
-        // Allowed update: soundEnabled & level advancement
+        // Allowed update: soundEnabled, level advancement, and bounded gameplay coins/piggy
         withTimeout(DEFAULT_TIMEOUT_MS) {
             docRef.set(
                 mapOf(
                     "soundEnabled" to false,
                     "highestUnlockedLevel" to 7,
+                    "coins" to 75,
+                    "piggyBankCoins" to 10,
                     "updatedAt" to FieldValue.serverTimestamp()
                 ),
                 SetOptions.merge()

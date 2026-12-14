@@ -56,7 +56,11 @@ fun AdLoadingOverlay() {
 
     Dialog(
         onDismissRequest = { /* Prevent accidental cancel while buffering */ },
-        properties = DialogProperties(dismissOnBackPress = false, dismissOnClickOutside = false)
+        properties = DialogProperties(
+            dismissOnBackPress = false,
+            dismissOnClickOutside = false,
+            decorFitsSystemWindows = false
+        )
     ) {
         Card(
             shape = RoundedCornerShape(26.dp),

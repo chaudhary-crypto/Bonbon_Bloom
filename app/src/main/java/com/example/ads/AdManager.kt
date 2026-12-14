@@ -77,79 +77,172 @@ object AdManager {
     val REWARDED_INTERSTITIAL_AD_UNIT_ID: String = com.example.BuildConfig.ADMOB_REWARDED_INTERSTITIAL_ID
     val REWARDED_AD_UNIT_ID: String = com.example.BuildConfig.ADMOB_REWARDED_ID
 
-    // Test Ads Mode: Enabled automatically in debug builds; disabled by default in release
+    // True whenever this build (Debug OR Release staging) was compiled with Google's official test AdMob unit IDs
+    val isBuiltWithTestAdIds: Boolean =
+        BANNER_AD_UNIT_ID.startsWith("ca-app-pub-3940256099942544/") ||
+        INTERSTITIAL_AD_UNIT_ID.startsWith("ca-app-pub-3940256099942544/") ||
+        REWARDED_AD_UNIT_ID.startsWith("ca-app-pub-3940256099942544/")
+
+    val supportsTestAdsMode: Boolean
+        get() = com.example.BuildConfig.DEBUG || isBuiltWithTestAdIds
+
+    // Test Ads Mode: Enabled automatically in debug builds and release builds configured with Google Test Ad IDs.
+    // Verified app owner/admin can also toggle safe Google Test Ads inside Admin Settings for QA verification.
     private const val KEY_TEST_ADS_MODE = "is_test_ads_mode_enabled"
-    private val _isTestAdsMode = MutableStateFlow(com.example.BuildConfig.DEBUG)
+    private const val KEY_CUSTOM_TEST_DEVICE_IDS = "custom_admob_test_device_ids"
+    private val _isTestAdsMode = MutableStateFlow(supportsTestAdsMode)
     val isTestAdsMode: StateFlow<Boolean> = _isTestAdsMode.asStateFlow()
 
-    fun isTestAdsActive(context: Context): Boolean {
-        if (!com.example.BuildConfig.DEBUG) {
+    private val _isInterstitialReady = MutableStateFlow(false)
+    val isInterstitialReady: StateFlow<Boolean> = _isInterstitialReady.asStateFlow()
+
+    private val _lastAdDiagnosticStatus = MutableStateFlow(
+        if (supportsTestAdsMode) "Test Ads Mode ready" else "Production Ads Mode ready"
+    )
+    val lastAdDiagnosticStatus: StateFlow<String> = _lastAdDiagnosticStatus.asStateFlow()
+
+    private val registeredTestDeviceIds = java.util.concurrent.CopyOnWriteArraySet<String>()
+
+    fun getRegisteredTestDeviceIds(): List<String> = registeredTestDeviceIds.toList()
+
+    fun addTestDeviceId(context: Context, deviceId: String) {
+        val clean = deviceId.trim()
+        if (clean.isBlank()) return
+        registeredTestDeviceIds.add(clean)
+        val prefs = getPrefs(context)
+        val stored = HashSet(prefs.getStringSet(KEY_CUSTOM_TEST_DEVICE_IDS, emptySet()) ?: emptySet())
+        stored.add(clean)
+        prefs.edit().putStringSet(KEY_CUSTOM_TEST_DEVICE_IDS, stored).apply()
+        ConsentManager.applyRequestConfiguration(enableTestDevices = supportsTestAdsMode || _isTestAdsMode.value)
+    }
+
+    fun canToggleTestAds(userEmail: String? = null): Boolean {
+        return supportsTestAdsMode || com.example.auth.AdminAuthManager.isOwnerOrAdmin(userEmail)
+    }
+
+    fun isTestAdsActive(context: Context, userEmail: String? = null): Boolean {
+        val prefs = getPrefs(context)
+        prefs.getStringSet(KEY_CUSTOM_TEST_DEVICE_IDS, null)?.let { registeredTestDeviceIds.addAll(it) }
+        if (!canToggleTestAds(userEmail)) {
             _isTestAdsMode.value = false
             return false
         }
-        val prefs = getPrefs(context)
-        val active = prefs.getBoolean(KEY_TEST_ADS_MODE, true)
+        val defaultActive = supportsTestAdsMode
+        val active = prefs.getBoolean(KEY_TEST_ADS_MODE, defaultActive)
         _isTestAdsMode.value = active
         return active
     }
 
-    fun setTestAdsMode(context: Context, enabled: Boolean) {
-        val effective = com.example.BuildConfig.DEBUG && enabled
+    fun setTestAdsMode(context: Context, enabled: Boolean, userEmail: String? = null) {
+        val effective = canToggleTestAds(userEmail) && enabled
         val prefs = getPrefs(context)
         prefs.edit().putBoolean(KEY_TEST_ADS_MODE, effective).apply()
         _isTestAdsMode.value = effective
-        Log.i(TAG, "Ad mode updated. isTestAdsMode=$effective. Refreshing preloaded ads...")
+        _lastAdDiagnosticStatus.value = if (effective) {
+            "Switched to Google Sample Test Ads — reloading..."
+        } else {
+            "Switched to Production Ads — reloading..."
+        }
+        Log.i(TAG, "Ad mode updated. isTestAdsMode=$effective. Clearing stale cache and reloading...")
+        ConsentManager.applyRequestConfiguration(enableTestDevices = effective || supportsTestAdsMode)
+        reloadAllAds(context)
+    }
+
+    fun toggleTestAdsMode(context: Context, userEmail: String? = null): Boolean {
+        val newMode = !_isTestAdsMode.value
+        setTestAdsMode(context, newMode, userEmail)
+        return _isTestAdsMode.value
+    }
+
+    /**
+     * Clears cached ads, resets any stuck loading flags & retry counters, and triggers a fresh preload.
+     */
+    fun reloadAllAds(context: Context) {
+        retryHandler.removeCallbacksAndMessages(null)
+        interstitialRetryCount = 0
+        rewardedRetryCount = 0
+        rewardedInterstitialRetryCount = 0
         interstitialAd = null
         rewardedAd = null
         rewardedInterstitialAd = null
-        _isRewardedReady.value = false
+        isInterstitialLoading = false
+        isRewardedLoading = false
+        isRewardedInterstitialLoading = false
+        _isInterstitialReady.value = false
         _isRewardedInterstitialReady.value = false
-        preloadAds(context)
-    }
-
-    fun toggleTestAdsMode(context: Context): Boolean {
-        val newMode = !_isTestAdsMode.value
-        setTestAdsMode(context, newMode)
-        return newMode
+        refreshRewardedReadyState()
+        ConsentManager.initializeMobileAds(context) {
+            preloadAds(context)
+        }
     }
 
     fun canServeAds(context: Context): Boolean {
-        return if (com.example.BuildConfig.DEBUG) {
+        if (_isTestAdsMode.value) return true
+        return if (supportsTestAdsMode) {
             isTestAdsActive(context) || ConsentManager.canRequestAds
         } else {
             ConsentManager.canRequestAds
         }
     }
 
+    internal fun resolveAdUnitForMode(
+        isTestMode: Boolean,
+        configuredId: String,
+        testId: String,
+        productionFallbackId: String
+    ): String {
+        if (isTestMode) return testId
+        return if (configuredId.isEmpty() || configuredId.startsWith("ca-app-pub-3940256099942544/")) {
+            productionFallbackId
+        } else {
+            configuredId
+        }
+    }
+
     val currentBannerAdUnitId: String
-        get() = if (_isTestAdsMode.value) TEST_BANNER_AD_UNIT_ID else BANNER_AD_UNIT_ID.ifEmpty { PROD_BANNER_AD_UNIT_ID }
+        get() = resolveAdUnitForMode(_isTestAdsMode.value, BANNER_AD_UNIT_ID, TEST_BANNER_AD_UNIT_ID, PROD_BANNER_AD_UNIT_ID)
 
     val currentInterstitialAdUnitId: String
-        get() = if (_isTestAdsMode.value) TEST_INTERSTITIAL_AD_UNIT_ID else INTERSTITIAL_AD_UNIT_ID.ifEmpty { PROD_INTERSTITIAL_AD_UNIT_ID }
+        get() = resolveAdUnitForMode(_isTestAdsMode.value, INTERSTITIAL_AD_UNIT_ID, TEST_INTERSTITIAL_AD_UNIT_ID, PROD_INTERSTITIAL_AD_UNIT_ID)
 
     val currentRewardedInterstitialAdUnitId: String
-        get() = if (_isTestAdsMode.value) TEST_REWARDED_INTERSTITIAL_AD_UNIT_ID else REWARDED_INTERSTITIAL_AD_UNIT_ID.ifEmpty { PROD_REWARDED_INTERSTITIAL_AD_UNIT_ID }
+        get() = resolveAdUnitForMode(_isTestAdsMode.value, REWARDED_INTERSTITIAL_AD_UNIT_ID, TEST_REWARDED_INTERSTITIAL_AD_UNIT_ID, PROD_REWARDED_INTERSTITIAL_AD_UNIT_ID)
 
     val currentRewardedAdUnitId: String
-        get() = if (_isTestAdsMode.value) TEST_REWARDED_AD_UNIT_ID else REWARDED_AD_UNIT_ID.ifEmpty { PROD_REWARDED_AD_UNIT_ID }
+        get() = resolveAdUnitForMode(_isTestAdsMode.value, REWARDED_AD_UNIT_ID, TEST_REWARDED_AD_UNIT_ID, PROD_REWARDED_AD_UNIT_ID)
 
     private var interstitialAd: InterstitialAd? = null
-    private var isInterstitialLoading = false
+    @Volatile private var isInterstitialLoading = false
+    private var interstitialRetryCount = 0
 
     private var rewardedAd: RewardedAd? = null
-    private var isRewardedLoading = false
+    @Volatile private var isRewardedLoading = false
+    private var rewardedRetryCount = 0
 
     private val _isRewardedReady = MutableStateFlow(false)
     val isRewardedReady: StateFlow<Boolean> = _isRewardedReady.asStateFlow()
 
     private var rewardedInterstitialAd: RewardedInterstitialAd? = null
-    private var isRewardedInterstitialLoading = false
+    @Volatile private var isRewardedInterstitialLoading = false
+    private var rewardedInterstitialRetryCount = 0
 
     private val _isRewardedInterstitialReady = MutableStateFlow(false)
     val isRewardedInterstitialReady: StateFlow<Boolean> = _isRewardedInterstitialReady.asStateFlow()
 
     private val _isAdLoading = MutableStateFlow(false)
     val isAdLoading: StateFlow<Boolean> = _isAdLoading.asStateFlow()
+
+    private val retryHandler by lazy { Handler(Looper.getMainLooper()) }
+    private const val MAX_AUTO_RETRIES = 4
+
+    internal fun computeRetryDelayMs(attempt: Int): Long {
+        val safeAttempt = attempt.coerceIn(1, MAX_AUTO_RETRIES)
+        return (3_000L * (1L shl (safeAttempt - 1))).coerceAtMost(24_000L)
+    }
+
+    private fun refreshRewardedReadyState() {
+        _isRewardedReady.value = (rewardedAd != null || rewardedInterstitialAd != null)
+    }
 
     fun setAdLoading(loading: Boolean) {
         _isAdLoading.value = loading
@@ -220,6 +313,9 @@ object AdManager {
                         override fun onAdLoaded(ad: InterstitialAd) {
                             interstitialAd = ad
                             isInterstitialLoading = false
+                            interstitialRetryCount = 0
+                            _isInterstitialReady.value = true
+                            _lastAdDiagnosticStatus.value = "Interstitial loaded ($unitId)"
                             ad.onPaidEventListener = OnPaidEventListener { adValue ->
                                 logAdImpressionRevenue(context, adValue, "interstitial", unitId)
                             }
@@ -229,18 +325,25 @@ object AdManager {
                         override fun onAdFailedToLoad(loadAdError: LoadAdError) {
                             interstitialAd = null
                             isInterstitialLoading = false
+                            _isInterstitialReady.value = false
+                            _lastAdDiagnosticStatus.value = "Interstitial failed [${loadAdError.code}]: ${loadAdError.message}"
                             Log.w(TAG, "AdMob Interstitial failed to load [$unitId - ${loadAdError.code}]: ${loadAdError.message}")
-                            if (com.example.BuildConfig.DEBUG && unitId != TEST_INTERSTITIAL_AD_UNIT_ID) {
-                                Log.i(TAG, "Debug fallback: preloading Google Test Interstitial...")
+                            if ((supportsTestAdsMode || _isTestAdsMode.value) && unitId != TEST_INTERSTITIAL_AD_UNIT_ID) {
+                                Log.i(TAG, "Test fallback: preloading Google Test Interstitial...")
                                 Handler(Looper.getMainLooper()).post {
                                     loadFallbackTestInterstitial(context)
                                 }
+                            } else if (interstitialRetryCount < MAX_AUTO_RETRIES) {
+                                interstitialRetryCount++
+                                val delayMs = computeRetryDelayMs(interstitialRetryCount)
+                                retryHandler.postDelayed({ preloadInterstitial(context.applicationContext) }, delayMs)
                             }
                         }
                     }
                 )
             } catch (e: Throwable) {
                 isInterstitialLoading = false
+                _isInterstitialReady.value = false
                 Log.w(TAG, "Interstitial loading exception: ${e.message}")
             }
         }
@@ -255,9 +358,14 @@ object AdManager {
                 object : InterstitialAdLoadCallback() {
                     override fun onAdLoaded(ad: InterstitialAd) {
                         interstitialAd = ad
+                        interstitialRetryCount = 0
+                        _isInterstitialReady.value = true
+                        _lastAdDiagnosticStatus.value = "Fallback Test Interstitial ready"
                         Log.i(TAG, "Google Test Interstitial loaded successfully as fallback.")
                     }
                     override fun onAdFailedToLoad(err: LoadAdError) {
+                        _isInterstitialReady.value = false
+                        _lastAdDiagnosticStatus.value = "Test Interstitial failed [${err.code}]: ${err.message}"
                         Log.w(TAG, "Fallback test interstitial failed [${err.code}]: ${err.message}")
                     }
                 }
@@ -332,6 +440,7 @@ object AdManager {
             ad.fullScreenContentCallback = object : FullScreenContentCallback() {
                 override fun onAdDismissedFullScreenContent() {
                     interstitialAd = null
+                    _isInterstitialReady.value = false
                     isFullScreenAdShowing.set(false)
                     val prefs = getPrefs(activity)
                     prefs.edit()
@@ -345,89 +454,133 @@ object AdManager {
                 override fun onAdFailedToShowFullScreenContent(adError: AdError) {
                     Log.w(TAG, "Interstitial failed to show: ${adError.message}")
                     interstitialAd = null
+                    _isInterstitialReady.value = false
                     isFullScreenAdShowing.set(false)
+                    _lastAdDiagnosticStatus.value = "Interstitial show failed: ${adError.message}"
                     preloadInterstitial(activity)
                     onDismiss()
                 }
 
                 override fun onAdShowedFullScreenContent() {
                     interstitialAd = null
+                    _isInterstitialReady.value = false
                 }
             }
             ad.show(activity)
         } else {
-            // Load on demand and present immediately
+            // Load on demand on main thread with a 12s watchdog timeout so UI can NEVER freeze
             val unitId = currentInterstitialAdUnitId
             Log.i(TAG, "Interstitial not in memory, requesting on demand for unit $unitId...")
             _isAdLoading.value = true
-            InterstitialAd.load(
-                activity.applicationContext,
-                unitId,
-                AdRequest.Builder().build(),
-                object : InterstitialAdLoadCallback() {
-                    override fun onAdLoaded(loadedAd: InterstitialAd) {
-                        _isAdLoading.value = false
-                        loadedAd.fullScreenContentCallback = object : FullScreenContentCallback() {
-                            override fun onAdDismissedFullScreenContent() {
-                                isFullScreenAdShowing.set(false)
-                                val prefs = getPrefs(activity)
-                                prefs.edit()
-                                    .putLong(KEY_LAST_INTERSTITIAL_TIME, System.currentTimeMillis())
-                                    .putInt(KEY_COMPLETED_LEVELS_SINCE_AD, 0)
-                                    .apply()
-                                preloadInterstitial(activity)
-                                onDismiss()
-                            }
+            _lastAdDiagnosticStatus.value = "Requesting interstitial ($unitId)..."
+            val mainHandler = Handler(Looper.getMainLooper())
+            val requestSettled = AtomicBoolean(false)
+            val timeoutRunnable = Runnable {
+                if (requestSettled.compareAndSet(false, true)) {
+                    _isAdLoading.value = false
+                    isFullScreenAdShowing.set(false)
+                    _lastAdDiagnosticStatus.value = "Interstitial timed out after 12s"
+                    onDismiss()
+                }
+            }
+            mainHandler.postDelayed(timeoutRunnable, 12_000L)
 
-                            override fun onAdFailedToShowFullScreenContent(adError: AdError) {
-                                isFullScreenAdShowing.set(false)
-                                preloadInterstitial(activity)
-                                onDismiss()
-                            }
-                        }
-                        loadedAd.show(activity)
-                    }
-
-                    override fun onAdFailedToLoad(loadAdError: LoadAdError) {
-                        _isAdLoading.value = false
-                        Log.w(TAG, "On-demand interstitial failed [$unitId - ${loadAdError.code}].")
-                        if (com.example.BuildConfig.DEBUG && unitId != TEST_INTERSTITIAL_AD_UNIT_ID) {
-                            InterstitialAd.load(
-                                activity.applicationContext,
-                                TEST_INTERSTITIAL_AD_UNIT_ID,
-                                AdRequest.Builder().build(),
-                                object : InterstitialAdLoadCallback() {
-                                    override fun onAdLoaded(testAd: InterstitialAd) {
-                                        testAd.fullScreenContentCallback = object : FullScreenContentCallback() {
-                                            override fun onAdDismissedFullScreenContent() {
-                                                isFullScreenAdShowing.set(false)
-                                                preloadInterstitial(activity)
-                                                onDismiss()
-                                            }
-
-                                            override fun onAdFailedToShowFullScreenContent(adError: AdError) {
-                                                isFullScreenAdShowing.set(false)
-                                                onDismiss()
-                                            }
-                                        }
-                                        testAd.show(activity)
+            ConsentManager.initializeMobileAds(activity) {
+                mainHandler.post {
+                    if (requestSettled.get()) return@post
+                    InterstitialAd.load(
+                        activity.applicationContext,
+                        unitId,
+                        AdRequest.Builder().build(),
+                        object : InterstitialAdLoadCallback() {
+                            override fun onAdLoaded(loadedAd: InterstitialAd) {
+                                if (!requestSettled.compareAndSet(false, true)) {
+                                    interstitialAd = loadedAd
+                                    _isInterstitialReady.value = true
+                                    return
+                                }
+                                mainHandler.removeCallbacks(timeoutRunnable)
+                                _isAdLoading.value = false
+                                _lastAdDiagnosticStatus.value = "Interstitial ready ($unitId)"
+                                loadedAd.fullScreenContentCallback = object : FullScreenContentCallback() {
+                                    override fun onAdDismissedFullScreenContent() {
+                                        isFullScreenAdShowing.set(false)
+                                        val prefs = getPrefs(activity)
+                                        prefs.edit()
+                                            .putLong(KEY_LAST_INTERSTITIAL_TIME, System.currentTimeMillis())
+                                            .putInt(KEY_COMPLETED_LEVELS_SINCE_AD, 0)
+                                            .apply()
+                                        preloadInterstitial(activity)
+                                        onDismiss()
                                     }
 
-                                    override fun onAdFailedToLoad(err: LoadAdError) {
+                                    override fun onAdFailedToShowFullScreenContent(adError: AdError) {
                                         isFullScreenAdShowing.set(false)
+                                        _lastAdDiagnosticStatus.value = "Interstitial show error: ${adError.message}"
                                         preloadInterstitial(activity)
                                         onDismiss()
                                     }
                                 }
-                            )
-                        } else {
-                            isFullScreenAdShowing.set(false)
-                            preloadInterstitial(activity)
-                            onDismiss()
+                                loadedAd.show(activity)
+                            }
+
+                            override fun onAdFailedToLoad(loadAdError: LoadAdError) {
+                                if (requestSettled.get()) return
+                                Log.w(TAG, "On-demand interstitial failed [$unitId - ${loadAdError.code}]: ${loadAdError.message}")
+                                _lastAdDiagnosticStatus.value = "Interstitial error [${loadAdError.code}]: ${loadAdError.message}"
+                                if ((supportsTestAdsMode || _isTestAdsMode.value) && unitId != TEST_INTERSTITIAL_AD_UNIT_ID) {
+                                    InterstitialAd.load(
+                                        activity.applicationContext,
+                                        TEST_INTERSTITIAL_AD_UNIT_ID,
+                                        AdRequest.Builder().build(),
+                                        object : InterstitialAdLoadCallback() {
+                                            override fun onAdLoaded(testAd: InterstitialAd) {
+                                                if (!requestSettled.compareAndSet(false, true)) {
+                                                    interstitialAd = testAd
+                                                    _isInterstitialReady.value = true
+                                                    return
+                                                }
+                                                mainHandler.removeCallbacks(timeoutRunnable)
+                                                _isAdLoading.value = false
+                                                testAd.fullScreenContentCallback = object : FullScreenContentCallback() {
+                                                    override fun onAdDismissedFullScreenContent() {
+                                                        isFullScreenAdShowing.set(false)
+                                                        preloadInterstitial(activity)
+                                                        onDismiss()
+                                                    }
+
+                                                    override fun onAdFailedToShowFullScreenContent(adError: AdError) {
+                                                        isFullScreenAdShowing.set(false)
+                                                        onDismiss()
+                                                    }
+                                                }
+                                                testAd.show(activity)
+                                            }
+
+                                            override fun onAdFailedToLoad(err: LoadAdError) {
+                                                if (!requestSettled.compareAndSet(false, true)) return
+                                                mainHandler.removeCallbacks(timeoutRunnable)
+                                                _isAdLoading.value = false
+                                                isFullScreenAdShowing.set(false)
+                                                _lastAdDiagnosticStatus.value = "Test Interstitial error [${err.code}]: ${err.message}"
+                                                preloadInterstitial(activity)
+                                                onDismiss()
+                                            }
+                                        }
+                                    )
+                                } else {
+                                    if (!requestSettled.compareAndSet(false, true)) return
+                                    mainHandler.removeCallbacks(timeoutRunnable)
+                                    _isAdLoading.value = false
+                                    isFullScreenAdShowing.set(false)
+                                    preloadInterstitial(activity)
+                                    onDismiss()
+                                }
+                            }
                         }
-                    }
+                    )
                 }
-            )
+            }
         }
 
     }
@@ -449,7 +602,9 @@ object AdManager {
                         override fun onAdLoaded(ad: RewardedAd) {
                             rewardedAd = ad
                             isRewardedLoading = false
-                            _isRewardedReady.value = true
+                            rewardedRetryCount = 0
+                            refreshRewardedReadyState()
+                            _lastAdDiagnosticStatus.value = "Rewarded Ad ready ($unitId)"
                             ad.onPaidEventListener = OnPaidEventListener { adValue ->
                                 logAdImpressionRevenue(context, adValue, "rewarded", unitId)
                             }
@@ -459,19 +614,24 @@ object AdManager {
                         override fun onAdFailedToLoad(loadAdError: LoadAdError) {
                             rewardedAd = null
                             isRewardedLoading = false
-                            _isRewardedReady.value = false
+                            refreshRewardedReadyState()
+                            _lastAdDiagnosticStatus.value = "Rewarded failed [${loadAdError.code}]: ${loadAdError.message}"
                             Log.w(TAG, "AdMob Rewarded Ad failed to load [$unitId - ${loadAdError.code}]: ${loadAdError.message}")
-                            if (com.example.BuildConfig.DEBUG && unitId != TEST_REWARDED_AD_UNIT_ID) {
+                            if ((supportsTestAdsMode || _isTestAdsMode.value) && unitId != TEST_REWARDED_AD_UNIT_ID) {
                                 Handler(Looper.getMainLooper()).post {
                                     loadFallbackTestRewarded(context)
                                 }
+                            } else if (rewardedRetryCount < MAX_AUTO_RETRIES) {
+                                rewardedRetryCount++
+                                val delayMs = computeRetryDelayMs(rewardedRetryCount)
+                                retryHandler.postDelayed({ preloadRewarded(context.applicationContext) }, delayMs)
                             }
                         }
                     }
                 )
             } catch (e: Throwable) {
                 isRewardedLoading = false
-                _isRewardedReady.value = false
+                refreshRewardedReadyState()
                 Log.w(TAG, "Rewarded loading exception: ${e.message}")
             }
         }
@@ -486,10 +646,14 @@ object AdManager {
                 object : RewardedAdLoadCallback() {
                     override fun onAdLoaded(ad: RewardedAd) {
                         rewardedAd = ad
-                        _isRewardedReady.value = true
+                        rewardedRetryCount = 0
+                        refreshRewardedReadyState()
+                        _lastAdDiagnosticStatus.value = "Fallback Test Rewarded ready"
                         Log.i(TAG, "Google Test Rewarded Ad cached as fallback successfully!")
                     }
                     override fun onAdFailedToLoad(err: LoadAdError) {
+                        refreshRewardedReadyState()
+                        _lastAdDiagnosticStatus.value = "Test Rewarded failed [${err.code}]: ${err.message}"
                         Log.w(TAG, "Fallback test rewarded failed: ${err.message}")
                     }
                 }
@@ -514,8 +678,10 @@ object AdManager {
                         override fun onAdLoaded(ad: RewardedInterstitialAd) {
                             rewardedInterstitialAd = ad
                             isRewardedInterstitialLoading = false
+                            rewardedInterstitialRetryCount = 0
                             _isRewardedInterstitialReady.value = true
-                            _isRewardedReady.value = true
+                            refreshRewardedReadyState()
+                            _lastAdDiagnosticStatus.value = "Rewarded Interstitial ready ($unitId)"
                             ad.onPaidEventListener = OnPaidEventListener { adValue ->
                                 logAdImpressionRevenue(context, adValue, "rewarded_interstitial", unitId)
                             }
@@ -526,11 +692,16 @@ object AdManager {
                             rewardedInterstitialAd = null
                             isRewardedInterstitialLoading = false
                             _isRewardedInterstitialReady.value = false
+                            refreshRewardedReadyState()
                             Log.w(TAG, "AdMob Rewarded Interstitial failed to load [$unitId - ${loadAdError.code}]: ${loadAdError.message}")
-                            if (com.example.BuildConfig.DEBUG && unitId != TEST_REWARDED_INTERSTITIAL_AD_UNIT_ID) {
+                            if ((supportsTestAdsMode || _isTestAdsMode.value) && unitId != TEST_REWARDED_INTERSTITIAL_AD_UNIT_ID) {
                                 Handler(Looper.getMainLooper()).post {
                                     loadFallbackTestRewardedInterstitial(context)
                                 }
+                            } else if (rewardedInterstitialRetryCount < MAX_AUTO_RETRIES) {
+                                rewardedInterstitialRetryCount++
+                                val delayMs = computeRetryDelayMs(rewardedInterstitialRetryCount)
+                                retryHandler.postDelayed({ preloadRewardedInterstitial(context.applicationContext) }, delayMs)
                             }
                         }
                     }
@@ -538,6 +709,7 @@ object AdManager {
             } catch (e: Throwable) {
                 isRewardedInterstitialLoading = false
                 _isRewardedInterstitialReady.value = false
+                refreshRewardedReadyState()
                 Log.w(TAG, "Rewarded Interstitial loading exception: ${e.message}")
             }
         }
@@ -552,11 +724,14 @@ object AdManager {
                 object : RewardedInterstitialAdLoadCallback() {
                     override fun onAdLoaded(ad: RewardedInterstitialAd) {
                         rewardedInterstitialAd = ad
+                        rewardedInterstitialRetryCount = 0
                         _isRewardedInterstitialReady.value = true
-                        _isRewardedReady.value = true
+                        refreshRewardedReadyState()
                         Log.i(TAG, "Google Test Rewarded Interstitial cached as fallback successfully!")
                     }
                     override fun onAdFailedToLoad(err: LoadAdError) {
+                        _isRewardedInterstitialReady.value = false
+                        refreshRewardedReadyState()
                         Log.w(TAG, "Fallback test rewarded interstitial failed: ${err.message}")
                     }
                 }
@@ -589,7 +764,7 @@ object AdManager {
             override fun onAdDismissedFullScreenContent() {
                 rewardedInterstitialAd = null
                 _isRewardedInterstitialReady.value = false
-                _isRewardedReady.value = false
+                refreshRewardedReadyState()
                 isFullScreenAdShowing.set(false)
                 preloadRewardedInterstitial(activity)
                 onDismiss()
@@ -599,8 +774,9 @@ object AdManager {
                 Log.w(TAG, "Rewarded Interstitial failed to show: ${adError.message}")
                 rewardedInterstitialAd = null
                 _isRewardedInterstitialReady.value = false
-                _isRewardedReady.value = false
+                refreshRewardedReadyState()
                 isFullScreenAdShowing.set(false)
+                _lastAdDiagnosticStatus.value = "Rewarded Interstitial show error: ${adError.message}"
                 preloadRewardedInterstitial(activity)
                 onDismiss()
             }
@@ -608,7 +784,7 @@ object AdManager {
             override fun onAdShowedFullScreenContent() {
                 rewardedInterstitialAd = null
                 _isRewardedInterstitialReady.value = false
-                _isRewardedReady.value = false
+                refreshRewardedReadyState()
             }
         }
 
@@ -654,7 +830,7 @@ object AdManager {
         ad.fullScreenContentCallback = object : FullScreenContentCallback() {
             override fun onAdDismissedFullScreenContent() {
                 rewardedAd = null
-                _isRewardedReady.value = false
+                refreshRewardedReadyState()
                 isFullScreenAdShowing.set(false)
                 preloadRewarded(activity)
                 onDismiss()
@@ -663,15 +839,16 @@ object AdManager {
             override fun onAdFailedToShowFullScreenContent(adError: AdError) {
                 Log.w(TAG, "Rewarded ad failed to show: ${adError.message}")
                 rewardedAd = null
-                _isRewardedReady.value = false
+                refreshRewardedReadyState()
                 isFullScreenAdShowing.set(false)
+                _lastAdDiagnosticStatus.value = "Rewarded show error: ${adError.message}"
                 preloadRewarded(activity)
                 onDismiss()
             }
 
             override fun onAdShowedFullScreenContent() {
                 rewardedAd = null
-                _isRewardedReady.value = false
+                refreshRewardedReadyState()
             }
         }
 
@@ -731,50 +908,75 @@ object AdManager {
             return
         }
 
-        // 2. Load on-demand: indicate loading to user
+        // 2. Load on-demand on main thread after ensuring MobileAds SDK is ready
         val primaryUnit = currentRewardedAdUnitId
         Log.i(TAG, "Requesting on-demand Rewarded Ad. Primary unit: $primaryUnit (isTestAdsMode=${_isTestAdsMode.value})")
         _isAdLoading.value = true
+        _lastAdDiagnosticStatus.value = "Requesting rewarded ad ($primaryUnit)..."
 
         val mainHandler = Handler(Looper.getMainLooper())
+        val requestSettled = AtomicBoolean(false)
         val timeoutRunnable = Runnable {
-            if (_isAdLoading.value) {
+            if (requestSettled.compareAndSet(false, true)) {
                 Log.w(TAG, "Ad request timed out after 15s.")
                 _isAdLoading.value = false
                 isFullScreenAdShowing.set(false)
+                _lastAdDiagnosticStatus.value = "Rewarded ad timed out (15s)"
                 onUnavailable?.invoke()
                 onDismiss()
             }
         }
         mainHandler.postDelayed(timeoutRunnable, 15000L)
 
-        RewardedAd.load(
-            activity.applicationContext,
-            primaryUnit,
-            AdRequest.Builder().build(),
-            object : RewardedAdLoadCallback() {
-                override fun onAdLoaded(loadedAd: RewardedAd) {
-                    mainHandler.removeCallbacks(timeoutRunnable)
-                    _isAdLoading.value = false
-                    Log.i(TAG, "AdMob Rewarded Ad loaded successfully ($primaryUnit).")
-                    loadedAd.onPaidEventListener = OnPaidEventListener { adValue ->
-                        logAdImpressionRevenue(activity, adValue, "rewarded", primaryUnit)
-                    }
-                    presentRewardedAd(activity, loadedAd, onRewardEarned, onDismiss)
-                }
+        ConsentManager.initializeMobileAds(activity) {
+            mainHandler.post {
+                if (requestSettled.get()) return@post
+                RewardedAd.load(
+                    activity.applicationContext,
+                    primaryUnit,
+                    AdRequest.Builder().build(),
+                    object : RewardedAdLoadCallback() {
+                        override fun onAdLoaded(loadedAd: RewardedAd) {
+                            if (!requestSettled.compareAndSet(false, true)) {
+                                rewardedAd = loadedAd
+                                refreshRewardedReadyState()
+                                return
+                            }
+                            mainHandler.removeCallbacks(timeoutRunnable)
+                            _isAdLoading.value = false
+                            _lastAdDiagnosticStatus.value = "Rewarded Ad loaded ($primaryUnit)"
+                            Log.i(TAG, "AdMob Rewarded Ad loaded successfully ($primaryUnit).")
+                            loadedAd.onPaidEventListener = OnPaidEventListener { adValue ->
+                                logAdImpressionRevenue(activity, adValue, "rewarded", primaryUnit)
+                            }
+                            presentRewardedAd(activity, loadedAd, onRewardEarned, onDismiss)
+                        }
 
-                override fun onAdFailedToLoad(loadAdError: LoadAdError) {
-                    Log.w(TAG, "RewardedAd load returned [${loadAdError.code}]: ${loadAdError.message}.")
-                    tryRewardedInterstitialFallback(activity, mainHandler, timeoutRunnable, onRewardEarned, onDismiss, onUnavailable)
-                }
+                        override fun onAdFailedToLoad(loadAdError: LoadAdError) {
+                            if (requestSettled.get()) return
+                            Log.w(TAG, "RewardedAd load returned [${loadAdError.code}]: ${loadAdError.message}.")
+                            _lastAdDiagnosticStatus.value = "Rewarded error [${loadAdError.code}] — trying fallback..."
+                            tryRewardedInterstitialFallback(
+                                activity = activity,
+                                mainHandler = mainHandler,
+                                timeoutRunnable = timeoutRunnable,
+                                requestSettled = requestSettled,
+                                onRewardEarned = onRewardEarned,
+                                onDismiss = onDismiss,
+                                onUnavailable = onUnavailable
+                            )
+                        }
+                    }
+                )
             }
-        )
+        }
     }
 
     private fun tryRewardedInterstitialFallback(
         activity: Activity,
         mainHandler: Handler,
         timeoutRunnable: Runnable,
+        requestSettled: AtomicBoolean,
         onRewardEarned: (rewardAmount: Int, transactionId: String) -> Unit,
         onDismiss: () -> Unit,
         onUnavailable: (() -> Unit)? = null
@@ -786,6 +988,12 @@ object AdManager {
             AdRequest.Builder().build(),
             object : RewardedInterstitialAdLoadCallback() {
                 override fun onAdLoaded(interAd: RewardedInterstitialAd) {
+                    if (!requestSettled.compareAndSet(false, true)) {
+                        rewardedInterstitialAd = interAd
+                        _isRewardedInterstitialReady.value = true
+                        _isRewardedReady.value = true
+                        return
+                    }
                     mainHandler.removeCallbacks(timeoutRunnable)
                     _isAdLoading.value = false
                     Log.i(TAG, "RewardedInterstitial fallback loaded ($interUnit).")
@@ -793,12 +1001,44 @@ object AdManager {
                 }
 
                 override fun onAdFailedToLoad(err: LoadAdError) {
-                    mainHandler.removeCallbacks(timeoutRunnable)
-                    _isAdLoading.value = false
-                    isFullScreenAdShowing.set(false)
-                    Log.w(TAG, "All rewarded ad formats failed [${err.code}]: ${err.message}. No free reward granted.")
-                    onUnavailable?.invoke()
-                    onDismiss()
+                    if (requestSettled.get()) return
+                    if ((supportsTestAdsMode || _isTestAdsMode.value) && interUnit != TEST_REWARDED_AD_UNIT_ID) {
+                        Log.i(TAG, "Retrying with official Google Test Rewarded unit...")
+                        RewardedAd.load(
+                            activity.applicationContext,
+                            TEST_REWARDED_AD_UNIT_ID,
+                            AdRequest.Builder().build(),
+                            object : RewardedAdLoadCallback() {
+                                override fun onAdLoaded(testAd: RewardedAd) {
+                                    if (!requestSettled.compareAndSet(false, true)) return
+                                    mainHandler.removeCallbacks(timeoutRunnable)
+                                    _isAdLoading.value = false
+                                    _lastAdDiagnosticStatus.value = "Test Rewarded Ad loaded"
+                                    presentRewardedAd(activity, testAd, onRewardEarned, onDismiss)
+                                }
+
+                                override fun onAdFailedToLoad(testErr: LoadAdError) {
+                                    if (!requestSettled.compareAndSet(false, true)) return
+                                    mainHandler.removeCallbacks(timeoutRunnable)
+                                    _isAdLoading.value = false
+                                    isFullScreenAdShowing.set(false)
+                                    _lastAdDiagnosticStatus.value = "Test Rewarded failed [${testErr.code}]: ${testErr.message}"
+                                    Log.w(TAG, "Google Test Rewarded ad failed [${testErr.code}]: ${testErr.message}.")
+                                    onUnavailable?.invoke()
+                                    onDismiss()
+                                }
+                            }
+                        )
+                    } else {
+                        if (!requestSettled.compareAndSet(false, true)) return
+                        mainHandler.removeCallbacks(timeoutRunnable)
+                        _isAdLoading.value = false
+                        isFullScreenAdShowing.set(false)
+                        _lastAdDiagnosticStatus.value = "All rewarded formats failed [${err.code}]: ${err.message}"
+                        Log.w(TAG, "All rewarded ad formats failed [${err.code}]: ${err.message}. No free reward granted.")
+                        onUnavailable?.invoke()
+                        onDismiss()
+                    }
                 }
             }
         )

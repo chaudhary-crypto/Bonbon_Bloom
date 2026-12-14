@@ -324,8 +324,8 @@ export const verifyGooglePlayPurchase = functions.https.onRequest(async (req, re
       if (!userDoc.exists) {
         updates.username = "Player";
         updates.highestUnlockedLevel = 1;
-        updates.coins = 500;
-        updates.diamonds = 25;
+        updates.coins = 15;
+        updates.diamonds = 1;
         updates.isVipSubscribed = false;
         updates.hasRemovedAds = false;
         updates.isAdmin = false;
@@ -333,10 +333,10 @@ export const verifyGooglePlayPurchase = functions.https.onRequest(async (req, re
       }
 
       if (productConfig.coins) {
-        updates.coins = (typeof userData.coins === "number" ? userData.coins : 500) + productConfig.coins;
+        updates.coins = (typeof userData.coins === "number" ? userData.coins : 15) + productConfig.coins;
       }
       if (productConfig.diamonds) {
-        updates.diamonds = (typeof userData.diamonds === "number" ? userData.diamonds : 25) + productConfig.diamonds;
+        updates.diamonds = (typeof userData.diamonds === "number" ? userData.diamonds : 1) + productConfig.diamonds;
       }
       if (productConfig.removeAds) {
         updates.hasRemovedAds = true;
@@ -351,10 +351,10 @@ export const verifyGooglePlayPurchase = functions.https.onRequest(async (req, re
       }
 
       if (productConfig.type === "boosters") {
-        updates.hammerCount = (userData.hammerCount || 3) + 3;
-        updates.shuffleCount = (userData.shuffleCount || 2) + 3;
-        updates.colorBlastCount = (userData.colorBlastCount || 2) + 3;
-        updates.extraMovesCount = (userData.extraMovesCount || 2) + 3;
+        updates.hammerCount = (userData.hammerCount ?? 1) + 3;
+        updates.shuffleCount = (userData.shuffleCount ?? 0) + 3;
+        updates.colorBlastCount = (userData.colorBlastCount ?? 0) + 3;
+        updates.extraMovesCount = (userData.extraMovesCount ?? 0) + 3;
       }
 
       if (userDoc.exists) {
@@ -550,7 +550,7 @@ export const verifyAdMobSSV = functions.https.onRequest(async (req, res) => {
       if (userDoc.exists) {
         const currentCoins = userDoc.data()?.coins || 0;
         transaction.update(userRef, {
-          coins: currentCoins + (amount * 50),
+          coins: currentCoins + (amount * 5),
           lastCloudSyncTime: Date.now(),
           updatedAt: FieldValue.serverTimestamp()
         });
@@ -569,7 +569,7 @@ export const verifyAdMobSSV = functions.https.onRequest(async (req, res) => {
         userId: String(userId),
         adUnit: String(adUnit || ""),
         amount,
-        coinsAwarded: amount * 50,
+        coinsAwarded: amount * 5,
         type: "REWARDED_AD_SSV",
         status: "VERIFIED",
         timestamp: Date.now()

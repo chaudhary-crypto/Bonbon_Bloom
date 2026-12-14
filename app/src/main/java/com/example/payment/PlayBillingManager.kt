@@ -8,6 +8,7 @@ import com.android.billingclient.api.*
 import com.example.auth.CloudSyncManager
 import com.example.data.UserDao
 import com.example.data.UserRepository
+import com.example.util.DeviceCapability
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -153,6 +154,17 @@ object PlayBillingManager {
         appContext = context.applicationContext
         if (userDao != null) {
             userRepository = UserRepository(userDao)
+            // Seed offline entitlement flags immediately from signed local Room profile so
+            // paid Remove Ads / VIP players never see stray ads before Play Billing connects.
+            scope.launch {
+                runCatching {
+                    val persisted = userDao.getUserProfileSnapshot()
+                    if (persisted != null) {
+                        if (persisted.hasRemovedAds) _hasRemovedAds.value = true
+                        if (persisted.isVipActive) _isVipActive.value = true
+                    }
+                }
+            }
         }
         if (billingClient != null) {
             if (!isConnected) {
@@ -306,7 +318,7 @@ object PlayBillingManager {
                 cachedProductDetails[details.productId] = details
                 val offer = details.subscriptionOfferDetails?.firstOrNull()
                 val recurringPhase = offer?.pricingPhases?.pricingPhaseList?.lastOrNull()
-                if (recurringPhase != null && offer != null) {
+                if (offer != null && recurringPhase != null) {
                     offersMap[details.productId] = ProductOfferUi(
                         productId = details.productId,
                         isSubscription = true,
@@ -369,6 +381,16 @@ object PlayBillingManager {
     ) {
         if (productId.isBlank()) {
             _billingState.value = BillingUiState.Error("Invalid product SKU selected.")
+            return
+        }
+
+        if (appContext?.let { !DeviceCapability.isNetworkAvailable(it) } == true) {
+            _billingState.value = BillingUiState.Unavailable(
+                reason = "You appear to be offline. Please connect to Wi-Fi or mobile data to complete a Google Play purchase.",
+                responseCode = BillingClient.BillingResponseCode.NETWORK_ERROR,
+                productId = productId,
+                isSubscription = isSubscription
+            )
             return
         }
 
@@ -641,8 +663,8 @@ object PlayBillingManager {
                         }
                     }
                 }
+                _hasRemovedAds.value = hasActiveRemoveAds
             }
-            _hasRemovedAds.value = hasActiveRemoveAds
 
             // 2. Query active VIP subscriptions
             val subsResult = client.queryPurchasesAsync(
@@ -662,8 +684,8 @@ object PlayBillingManager {
                         handlePurchase(purchase)
                     }
                 }
+                _isVipActive.value = hasActiveVipSub
             }
-            _isVipActive.value = hasActiveVipSub
 
             // Reconcile persisted entitlement flags in Room
             if (inAppResult.billingResult.responseCode == BillingClient.BillingResponseCode.OK &&

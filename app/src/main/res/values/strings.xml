@@ -1,5 +1,6 @@
 <resources>
     <string name="app_name">Bonbon Bloom</string>
+    <string name="recaptcha_site_key" translatable="false">6LfUDgcuAAAAAG_RXJSNP1MiMKB89Bzr1A8WXQeT</string>
 
     <!-- General Compliance & Settings Strings -->
     <string name="settings_title">Settings</string>
@@ -40,4 +41,14 @@
     <string name="lucky_wheel_title">Lucky Wheel</string>
     <string name="daily_spin">Daily Free Spin</string>
     <string name="piggy_bank_title">Piggy Bank</string>
+
+    <!-- Global Leaderboard / Top Players -->
+    <string name="top_players_title">Top Players</string>
+    <string name="top_players_subtitle">Global High Score Rankings</string>
+    <string name="top_players_sign_in_prompt">Sign in with Google to view live global rankings and publish your personal best score.</string>
+    <string name="top_players_sign_in_cta">Continue with Google</string>
+    <string name="top_players_empty_title">Claim the #1 Crown!</string>
+    <string name="top_players_empty_subtitle">Complete any level to post the first score on the global leaderboard.</string>
+    <string name="top_players_refresh">Refresh</string>
+    <string name="top_players_retry">Retry</string>
 </resources>

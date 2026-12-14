@@ -17,6 +17,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -38,6 +39,7 @@ fun SettingsDialog(
     onToggleHaptics: (Boolean) -> Unit,
     onLanguageSelected: (String) -> Unit,
     onDeleteMyData: () -> Unit,
+    onReplayGameplayTrail: (() -> Unit)? = null,
     onSecretAdminUnlocked: (() -> Unit)? = null,
     onSandboxAddCoins: (() -> Unit)? = null,
     onSandboxAddDiamonds: (() -> Unit)? = null,
@@ -49,6 +51,7 @@ fun SettingsDialog(
     onSandboxGrantVip: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
+    val ageState by com.example.compliance.AgeAssuranceManager.state.collectAsState()
     var showDeleteConfirm by remember { mutableStateOf(false) }
     var showPrivacyReader by remember { mutableStateOf(false) }
     var showTermsReader by remember { mutableStateOf(false) }
@@ -76,6 +79,7 @@ fun SettingsDialog(
             colors = CardDefaults.cardColors(containerColor = Color(0xFF1E102F)),
             modifier = Modifier
                 .fillMaxWidth()
+                .widthIn(max = 540.dp)
                 .padding(vertical = 12.dp)
         ) {
             Column(
@@ -101,14 +105,12 @@ fun SettingsDialog(
                         )
                     }
 
-                    Surface(
-                        shape = CircleShape,
-                        color = Color.White.copy(alpha = 0.2f),
-                        modifier = Modifier.size(32.dp)
-                    ) {
+                    IconButton(onClick = onDismiss, modifier = Modifier.size(48.dp)) {
                         Box(
                             contentAlignment = Alignment.Center,
-                            modifier = Modifier.clickable(onClick = onDismiss)
+                            modifier = Modifier
+                                .size(34.dp)
+                                .background(Color.White.copy(alpha = 0.2f), CircleShape)
                         ) {
                             Text("✕", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp)
                         }
@@ -149,6 +151,24 @@ fun SettingsDialog(
                         onToggleHaptics(it)
                     }
                 )
+
+                if (onReplayGameplayTrail != null) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    OutlinedButton(
+                        onClick = {
+                            SoundManager.playButtonClick()
+                            onReplayGameplayTrail()
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("replay_gameplay_trail_button"),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFFFD54F))
+                    ) {
+                        Text("🎓 Replay Play & Powers Trail (All 6 Powers)", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
 
                 Spacer(modifier = Modifier.height(16.dp))
 
@@ -226,6 +246,72 @@ fun SettingsDialog(
 
                 Spacer(modifier = Modifier.height(16.dp))
 
+                // Section: Age Assurance & Family Safety (Google Play Age Signals API 0.0.4)
+                SettingsSectionHeader("AGE ASSURANCE & FAMILY SAFETY")
+
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = if (ageState.isSafeMinorMode) Color(0xFF004D40) else Color(0xFF2B174D),
+                    border = androidx.compose.foundation.BorderStroke(
+                        1.dp,
+                        if (ageState.isSafeMinorMode) Color(0xFF80CBC4) else Color.White.copy(alpha = 0.22f)
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("settings_age_assurance_card")
+                ) {
+                    Column(modifier = Modifier.padding(12.dp)) {
+                        Text(
+                            text = "🛡️ ${ageState.statusHeadline}",
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = if (ageState.isSafeMinorMode) Color(0xFF80CBC4) else Color(0xFFFFD54F)
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = ageState.statusDetail,
+                            fontSize = 11.sp,
+                            color = Color.White.copy(alpha = 0.88f),
+                            lineHeight = 15.sp
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = "Play Age Signals data is used strictly for U.S. & Brazil age-assurance compliance and is never shared with analytics or ad targeting.",
+                            fontSize = 10.sp,
+                            color = Color.White.copy(alpha = 0.65f),
+                            lineHeight = 13.sp
+                        )
+                        if (ageState.requiresPlayStoreVerification) {
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Button(
+                                onClick = {
+                                    com.example.compliance.AgeAssuranceManager.openPlayStoreForVerification(context)
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .testTag("open_play_store_verify_button"),
+                                shape = RoundedCornerShape(12.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF00C853))
+                            ) {
+                                Text("Verify Age in Google Play Store", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            }
+                        } else if (activity != null) {
+                            Spacer(modifier = Modifier.height(6.dp))
+                            TextButton(
+                                onClick = {
+                                    com.example.compliance.AgeAssuranceManager.refresh(activity)
+                                },
+                                modifier = Modifier.align(Alignment.End)
+                            ) {
+                                Text("Refresh Play Age Status", fontSize = 11.sp, color = Color(0xFF80D8FF))
+                            }
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(14.dp))
+
                 // Section: Privacy & Compliance
                 SettingsSectionHeader("PRIVACY & LEGAL")
 
@@ -234,7 +320,7 @@ fun SettingsDialog(
                         onClick = {
                             ConsentManager.showPrivacyOptionsForm(activity)
                         },
-                        modifier = Modifier.fillMaxWidth().height(38.dp),
+                        modifier = Modifier.fillMaxWidth().height(48.dp),
                         shape = RoundedCornerShape(10.dp),
                         colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFF80D8FF))
                     ) {
@@ -295,6 +381,24 @@ fun SettingsDialog(
                     colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFC62828))
                 ) {
                     Text("🗑️ Delete My Data", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                }
+
+                if (com.example.BuildConfig.DEBUG) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    OutlinedButton(
+                        onClick = {
+                            onDismiss()
+                            com.example.intelligence.SmartGameIntelligenceEngine.setDebugPanelVisible(
+                                visible = true,
+                                userEmail = profile.email
+                            )
+                        },
+                        modifier = Modifier.fillMaxWidth().height(40.dp),
+                        shape = RoundedCornerShape(10.dp),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFFFD54F))
+                    ) {
+                        Text("🧠 Smart Engine V2.0 Debug (DEV)", fontWeight = FontWeight.Bold, fontSize = 11.5.sp)
+                    }
                 }
 
                 Text(
@@ -392,7 +496,7 @@ fun SettingsDialog(
             Card(
                 shape = RoundedCornerShape(20.dp),
                 colors = CardDefaults.cardColors(containerColor = Color(0xFF150A26)),
-                modifier = Modifier.fillMaxWidth().padding(12.dp)
+                modifier = Modifier.fillMaxWidth().widthIn(max = 480.dp).padding(12.dp)
             ) {
                 Column(
                     modifier = Modifier.padding(20.dp),
@@ -446,7 +550,7 @@ fun InAppPolicyReaderDialog(
         Card(
             shape = RoundedCornerShape(20.dp),
             colors = CardDefaults.cardColors(containerColor = Color(0xFF1E102F)),
-            modifier = Modifier.fillMaxWidth().fillMaxHeight(0.85f).padding(8.dp)
+            modifier = Modifier.fillMaxWidth().widthIn(max = 540.dp).fillMaxHeight(0.85f).padding(8.dp)
         ) {
             Column(
                 modifier = Modifier.padding(18.dp)
@@ -462,7 +566,7 @@ fun InAppPolicyReaderDialog(
                         fontWeight = FontWeight.ExtraBold,
                         color = Color(0xFFFFD54F)
                     )
-                    IconButton(onClick = onDismiss, modifier = Modifier.size(32.dp)) {
+                    IconButton(onClick = onDismiss, modifier = Modifier.size(48.dp)) {
                         Text("✕", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
                     }
                 }
@@ -543,7 +647,7 @@ fun InAppTermsReaderDialog(
         Card(
             shape = RoundedCornerShape(20.dp),
             colors = CardDefaults.cardColors(containerColor = Color(0xFF1E102F)),
-            modifier = Modifier.fillMaxWidth().fillMaxHeight(0.85f).padding(8.dp)
+            modifier = Modifier.fillMaxWidth().widthIn(max = 540.dp).fillMaxHeight(0.85f).padding(8.dp)
         ) {
             Column(
                 modifier = Modifier.padding(18.dp)
@@ -559,7 +663,7 @@ fun InAppTermsReaderDialog(
                         fontWeight = FontWeight.ExtraBold,
                         color = Color(0xFFFFD54F)
                     )
-                    IconButton(onClick = onDismiss, modifier = Modifier.size(32.dp)) {
+                    IconButton(onClick = onDismiss, modifier = Modifier.size(48.dp)) {
                         Text("✕", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
                     }
                 }
@@ -643,7 +747,7 @@ fun DeveloperSandboxDialog(
         Card(
             shape = RoundedCornerShape(22.dp),
             colors = CardDefaults.cardColors(containerColor = Color(0xFF140B24)),
-            modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp)
+            modifier = Modifier.fillMaxWidth().widthIn(max = 540.dp).padding(vertical = 12.dp)
         ) {
             Column(
                 modifier = Modifier
@@ -666,7 +770,7 @@ fun DeveloperSandboxDialog(
                             color = Color(0xFF00E676)
                         )
                     }
-                    IconButton(onClick = onDismiss, modifier = Modifier.size(30.dp)) {
+                    IconButton(onClick = onDismiss, modifier = Modifier.size(48.dp)) {
                         Text("✕", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
                     }
                 }
@@ -790,9 +894,16 @@ fun DeveloperSandboxDialog(
 
                 // AdMob Ads Controls & Mode Switcher
                 val isTestAdsActive by com.example.ads.AdManager.isTestAdsMode.collectAsState()
+                val isInterstitialReady by com.example.ads.AdManager.isInterstitialReady.collectAsState()
+                val isRewardedReady by com.example.ads.AdManager.isRewardedReady.collectAsState()
+                val adDiagnosticStatus by com.example.ads.AdManager.lastAdDiagnosticStatus.collectAsState()
+                val adminEmail = try {
+                    com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.email
+                } catch (_: Throwable) { null }
+                val canToggleAds = com.example.ads.AdManager.canToggleTestAds(adminEmail)
                 SettingsSectionHeader("ADMIN AD CONTROLS")
                 
-                // Status card explaining AdMob approval status and test ads
+                // Status card showing active ad mode, live readiness, and diagnostic telemetry
                 Card(
                     shape = RoundedCornerShape(12.dp),
                     colors = CardDefaults.cardColors(
@@ -812,35 +923,65 @@ fun DeveloperSandboxDialog(
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
                             text = if (isTestAdsActive)
-                                "Account Approval Pending: Google test ads serve on all banners & rewarded videos so you can test smoothly. Your production IDs (pub-9950623744691218) are preserved."
+                                "Google Sample Test Ads active for safe QA testing. Your production IDs (pub-9950623744691218) remain untouched for Play Store users."
                             else
                                 "Serving live production ads from your AdMob account (pub-9950623744691218).",
                             fontSize = 10.sp,
                             color = Color.White.copy(alpha = 0.9f)
                         )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = "Interstitial: ${if (isInterstitialReady) "READY ✅" else "Loading..."} • Rewarded: ${if (isRewardedReady) "READY ✅" else "Loading..."}",
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFF80D8FF)
+                        )
+                        Text(
+                            text = "Status: $adDiagnosticStatus",
+                            fontSize = 9.5.sp,
+                            color = Color.White.copy(alpha = 0.78f)
+                        )
                     }
                 }
 
-                Spacer(modifier = Modifier.height(6.dp))
+                if (canToggleAds) {
+                    Spacer(modifier = Modifier.height(6.dp))
 
-                // Toggle Button for Admin
-                Button(
-                    onClick = {
-                        val currentContext = activity ?: context
-                        com.example.ads.AdManager.toggleTestAdsMode(currentContext)
-                    },
-                    modifier = Modifier.fillMaxWidth().height(36.dp),
-                    shape = RoundedCornerShape(10.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = if (isTestAdsActive) Color(0xFFFFA000) else Color(0xFF43A047)
-                    )
-                ) {
-                    Text(
-                        text = if (isTestAdsActive) "Switch to Live Ads (AdMob pub-9950623744691218)" else "Switch to Test Ads (Safe Testing)",
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = Color.Black
-                    )
+                    // Toggle Button for Debug / Verified Owner Admin
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Button(
+                            onClick = {
+                                val currentContext = activity ?: context
+                                com.example.ads.AdManager.toggleTestAdsMode(currentContext, adminEmail)
+                            },
+                            modifier = Modifier.weight(1.6f).height(38.dp),
+                            shape = RoundedCornerShape(10.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (isTestAdsActive) Color(0xFFFFA000) else Color(0xFF43A047)
+                            )
+                        ) {
+                            Text(
+                                text = if (isTestAdsActive) "Switch to Live Ads" else "Enable Google Test Ads",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.Black
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                val currentContext = activity ?: context
+                                com.example.ads.AdManager.reloadAllAds(currentContext)
+                            },
+                            modifier = Modifier.weight(1f).height(38.dp),
+                            shape = RoundedCornerShape(10.dp),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFFFD54F))
+                        ) {
+                            Text("🔄 Reload", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
                 }
 
                 Spacer(modifier = Modifier.height(8.dp))
@@ -876,6 +1017,60 @@ fun DeveloperSandboxDialog(
                         ) {
                             Text("📺 Test Rewarded (+150 🪙)", fontSize = 10.sp)
                         }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(14.dp))
+
+                // Sentry Crash Reporting Verification (Developer/Admin QA only)
+                val sentryActive by com.example.monitoring.SentryCrashReporter.isActive.collectAsState()
+                val sentryStatus by com.example.monitoring.SentryCrashReporter.statusSummary.collectAsState()
+                var sentryFeedback by remember { mutableStateOf<String?>(null) }
+                SettingsSectionHeader("SENTRY CRASH MONITORING")
+                Card(
+                    shape = RoundedCornerShape(12.dp),
+                    colors = CardDefaults.cardColors(
+                        containerColor = if (sentryActive) Color(0xFF1B5E20) else Color(0xFF3E2723)
+                    ),
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
+                ) {
+                    Column(modifier = Modifier.padding(10.dp)) {
+                        Text(
+                            text = if (sentryActive) "🟢 SENTRY CRASH REPORTING ACTIVE" else "🟡 SENTRY STANDBY (ADD SENTRY_DSN)",
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = if (sentryActive) Color(0xFFB9F6CA) else Color(0xFFFFD54F)
+                        )
+                        Text(
+                            text = sentryFeedback ?: sentryStatus,
+                            fontSize = 10.sp,
+                            color = Color.White.copy(alpha = 0.88f)
+                        )
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = {
+                            sentryFeedback = com.example.monitoring.SentryCrashReporter.sendTestError(adminEmail)
+                        },
+                        modifier = Modifier.weight(1f).height(38.dp),
+                        shape = RoundedCornerShape(10.dp),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFF80D8FF))
+                    ) {
+                        Text("📡 Send Test Error", fontSize = 10.5.sp)
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            com.example.monitoring.SentryCrashReporter.triggerTestCrash(adminEmail)
+                        },
+                        modifier = Modifier.weight(1f).height(38.dp),
+                        shape = RoundedCornerShape(10.dp),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFFF8A80))
+                    ) {
+                        Text("💥 Test Crash", fontSize = 10.5.sp)
                     }
                 }
 

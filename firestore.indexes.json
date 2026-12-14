@@ -39,6 +39,14 @@
         { "fieldPath": "status", "order": "ASCENDING" },
         { "fieldPath": "timestamp", "order": "ASCENDING" }
       ]
+    },
+    {
+      "collectionGroup": "leaderboard",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "highestScore", "order": "DESCENDING" },
+        { "fieldPath": "highestLevel", "order": "DESCENDING" }
+      ]
     }
   ],
   "fieldOverrides": []

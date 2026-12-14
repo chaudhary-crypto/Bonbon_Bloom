@@ -17,6 +17,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
@@ -91,17 +94,18 @@ fun LuckyWheelDialog(
     var wonRewardText by remember { mutableStateOf<String?>(null) }
     val rotationAngle = remember { Animatable(0f) }
     val isAdLoading by AdManager.isAdLoading.collectAsState()
+    val ageState by com.example.compliance.AgeAssuranceManager.state.collectAsState()
 
     val prizes = remember {
         listOf(
-            WheelPrize("250 Coins", "🟡", Color(0xFFFFD54F)),
-            WheelPrize("10 Diamonds", "💎", Color(0xFF40C4FF)),
+            WheelPrize("3 Coins", "🟡", Color(0xFFFFD54F)),
+            WheelPrize("1 Diamond", "💎", Color(0xFF40C4FF)),
             WheelPrize("Hammer", "🔨", Color(0xFFFF5252)),
-            WheelPrize("+2 Moves", "🔄", Color(0xFF69F0AE)),
-            WheelPrize("500 Coins", "💰", Color(0xFFFFB300)),
+            WheelPrize("+1 Move", "🔄", Color(0xFF69F0AE)),
+            WheelPrize("8 Coins", "💰", Color(0xFFFFB300)),
             WheelPrize("Color Blast", "💥", Color(0xFFE040FB)),
-            WheelPrize("1h Inf Lives", "♾️", Color(0xFFFF4081)),
-            WheelPrize("2 Shuffles", "🔀", Color(0xFF7C4DFF))
+            WheelPrize("15m Inf Lives", "♾️", Color(0xFFFF4081)),
+            WheelPrize("Shuffle", "🔀", Color(0xFF7C4DFF))
         )
     }
 
@@ -113,6 +117,7 @@ fun LuckyWheelDialog(
             colors = CardDefaults.cardColors(containerColor = Color(0xFF211438).copy(alpha = 0.96f)),
             modifier = Modifier
                 .fillMaxWidth()
+                .widthIn(max = 520.dp)
                 .border(
                     width = 2.dp,
                     brush = Brush.linearGradient(listOf(Color(0xFFFFD700), Color(0xFFFF4081))),
@@ -121,7 +126,10 @@ fun LuckyWheelDialog(
                 .padding(4.dp)
         ) {
             Column(
-                modifier = Modifier.padding(18.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(18.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 // Header
@@ -132,31 +140,35 @@ fun LuckyWheelDialog(
                 ) {
                     Column {
                         Text(
-                            text = "🎡 LUCKY BONBON WHEEL",
+                            text = if (ageState.disableRandomizedWheel) "🎁 DAILY SAFE BONUS" else "🎡 LUCKY BONBON WHEEL",
                             fontSize = 19.sp,
                             fontWeight = FontWeight.Black,
                             color = Color(0xFFFFD54F)
                         )
                         Text(
-                            text = if (canSpinFree) "Free Daily Spin Ready!" else "Watch Ad for Extra Spin (No real money)",
+                            text = when {
+                                ageState.disableRandomizedWheel -> "Family-Safe Mode: Guaranteed fixed reward (no random spin)"
+                                canSpinFree -> "Free Daily Spin Ready!"
+                                else -> "Watch Ad for Extra Spin (No real money)"
+                            },
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Medium,
-                            color = Color.White.copy(alpha = 0.7f)
+                            color = Color.White.copy(alpha = 0.78f)
                         )
                     }
 
                     Box(
                         modifier = Modifier
-                            .size(32.dp)
+                            .size(48.dp)
                             .clip(CircleShape)
                             .background(Color.White.copy(alpha = 0.15f)),
                         contentAlignment = Alignment.Center
                     ) {
                         IconButton(
                             onClick = { if (!isSpinning) onDismiss() },
-                            modifier = Modifier.size(32.dp)
+                            modifier = Modifier.size(48.dp)
                         ) {
-                            Text("✕", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                            Text("✕", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp)
                         }
                     }
                 }
@@ -195,6 +207,106 @@ fun LuckyWheelDialog(
                             }
                         }
                     }
+                }
+
+                if (ageState.disableRandomizedWheel) {
+                    // Deterministic Safe Bonus (Brazil Digital ECA & minor protection: zero randomized loot/wheel mechanics)
+                    Surface(
+                        shape = RoundedCornerShape(20.dp),
+                        color = Color(0xFF004D40).copy(alpha = 0.85f),
+                        border = androidx.compose.foundation.BorderStroke(1.5.dp, Color(0xFF80CBC4)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 10.dp)
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(18.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Text("🛡️🎁", fontSize = 40.sp)
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = "Guaranteed +3 Candy Coins",
+                                fontSize = 18.sp,
+                                fontWeight = FontWeight.Black,
+                                color = Color(0xFFFFD54F)
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = "Randomized prize wheels are disabled in Family-Safe Mode. You always know your exact reward upfront!",
+                                fontSize = 12.sp,
+                                color = Color.White.copy(alpha = 0.9f),
+                                textAlign = TextAlign.Center
+                            )
+                        }
+                    }
+
+                    wonRewardText?.let { reward ->
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(Color(0xFFFFD54F).copy(alpha = 0.2f))
+                                .border(1.dp, Color(0xFFFFD54F), RoundedCornerShape(14.dp))
+                                .padding(vertical = 8.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "🎉 Claimed: $reward!",
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Black,
+                                color = Color(0xFFFFD54F)
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(10.dp))
+                    }
+
+                    if (canSpinFree) {
+                        Button(
+                            onClick = {
+                                SoundManager.playLevelWin()
+                                // Deterministic index 0 -> guaranteed 3 Coins (no RNG)
+                                onClaimReward(0) { result ->
+                                    wonRewardText = "${result.first} (🟡)"
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth().height(48.dp),
+                            shape = RoundedCornerShape(24.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF00C853))
+                        ) {
+                            Text("🎁 CLAIM GUARANTEED +3 🟡 (${profile.freeLuckySpinsCount})", fontSize = 14.sp, fontWeight = FontWeight.Black)
+                        }
+                    } else {
+                        Button(
+                            onClick = {
+                                if (!isAdLoading) {
+                                    val act = resolvedActivity ?: com.example.auth.GoogleAuthManager.findActivity(context)
+                                    val unavailableMsg = context.getString(com.example.R.string.bonbon_ad_unavailable)
+                                    if (act != null) {
+                                        AdManager.showRewarded(
+                                            activity = act,
+                                            onRewardEarned = {
+                                                onGrantFreeSpin()
+                                                onClaimReward(0) { result ->
+                                                    SoundManager.playLevelWin()
+                                                    wonRewardText = "${result.first} (🟡)"
+                                                }
+                                            },
+                                            onUnavailable = {
+                                                android.widget.Toast.makeText(context, unavailableMsg, android.widget.Toast.LENGTH_SHORT).show()
+                                            }
+                                        )
+                                    }
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth().height(48.dp),
+                            shape = RoundedCornerShape(24.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF7C4DFF))
+                        ) {
+                            Text("📺 WATCH AD FOR GUARANTEED +3 🟡", fontSize = 13.sp, fontWeight = FontWeight.Black)
+                        }
+                    }
+                    return@Column
                 }
 
                 // Wheel Container with Top Pointer
@@ -313,20 +425,20 @@ fun LuckyWheelDialog(
                     horizontalArrangement = Arrangement.SpaceEvenly
                 ) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text("🟡 250 Coins", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color(0xFFFFD54F))
-                        Text("💰 500 Coins", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color(0xFFFFB300))
+                        Text("🟡 3 Coins", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color(0xFFFFD54F))
+                        Text("💰 8 Coins", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color(0xFFFFB300))
                     }
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text("💎 10 Gems", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color(0xFF40C4FF))
+                        Text("💎 1 Gem", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color(0xFF40C4FF))
                         Text("🔨 Hammer", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color(0xFFFF5252))
                     }
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text("🔄 +2 Moves", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color(0xFF69F0AE))
+                        Text("🔄 +1 Move", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color(0xFF69F0AE))
                         Text("💥 Blast", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color(0xFFE040FB))
                     }
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text("♾️ Inf Lives", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color(0xFFFF4081))
-                        Text("🔀 2 Shuffles", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color(0xFF7C4DFF))
+                        Text("♾️ 15m Lives", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color(0xFFFF4081))
+                        Text("🔀 Shuffle", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color(0xFF7C4DFF))
                     }
                 }
 
@@ -360,7 +472,18 @@ fun LuckyWheelDialog(
                         wonRewardText = null
                         SoundManager.playButtonClick()
                         coroutineScope.launch {
-                            val prizeIdx = Random.nextInt(prizes.size)
+                            // Weighted spin matching the transparent drop odds table
+                            val roll = Random.nextInt(100)
+                            val prizeIdx = when {
+                                roll < 30 -> 0 // 3 Coins (30%)
+                                roll < 35 -> 1 // 1 Diamond (5% rare!)
+                                roll < 50 -> 2 // Hammer (15%)
+                                roll < 65 -> 3 // +1 Move (15%)
+                                roll < 75 -> 4 // 8 Coins (10%)
+                                roll < 85 -> 5 // Color Blast (10%)
+                                roll < 95 -> 6 // 15m Inf Lives (10%)
+                                else -> 7      // Shuffle (5%)
+                            }
                             val extraFullSpins = 5 + Random.nextInt(3)
                             val targetAngle = (extraFullSpins * 360f) + (prizeIdx * 45f)
                             
@@ -396,7 +519,7 @@ fun LuckyWheelDialog(
                             color = Color(0xFFFFD54F)
                         )
                         Text(
-                            text = "250 Coins: 30% • 10 Gems: 15% • Hammer: 15% • +2 Moves: 15% • 500 Coins: 10% • Color Blast: 5% • 1h Inf Lives: 5% • 2 Shuffles: 5%",
+                            text = "3 Coins: 30% • 1 Gem: 5% • Hammer: 15% • +1 Move: 15% • 8 Coins: 10% • Color Blast: 10% • 15m Inf Lives: 10% • Shuffle: 5%",
                             fontSize = 8.5.sp,
                             color = Color.White.copy(alpha = 0.75f),
                             lineHeight = 11.sp

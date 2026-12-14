@@ -8,16 +8,27 @@
         "username": { "type": "string", "description": "Display name (1-64 chars)." },
         "email": { "type": "string", "description": "Google account email." },
         "authProvider": { "type": "string", "description": "Authentication provider (e.g. GOOGLE)." },
+        "avatarUrl": { "type": "string", "description": "Profile avatar URL." },
+        "countryCode": { "type": "string", "description": "Optional 2-letter ISO country code (e.g. IN, US)." },
+        "avatarEmoji": { "type": "string", "description": "Player-selected avatar badge emoji." },
         "highestUnlockedLevel": { "type": "integer", "description": "Monotonic highest unlocked level (1..1000)." },
-        "coins": { "type": "integer", "description": "Virtual coins (server-credited on IAP/SSV)." },
-        "diamonds": { "type": "integer", "description": "Virtual diamonds (server-credited on IAP)." },
+        "coins": { "type": "integer", "description": "Virtual coins (bounded gameplay sync + server IAP)." },
+        "diamonds": { "type": "integer", "description": "Virtual diamonds (bounded gameplay sync + server IAP)." },
         "lives": { "type": "integer", "description": "Remaining lives (0..20)." },
+        "maxLives": { "type": "integer", "description": "Maximum rechargeable lives cap (1..10)." },
+        "lastLifeUpdate": { "type": "integer", "description": "Epoch millis of last life consumption or 30-minute recharge tick." },
+        "piggyBankCoins": { "type": "integer", "description": "Saved piggy bank coins (0..1000)." },
         "hammerCount": { "type": "integer" },
         "shuffleCount": { "type": "integer" },
         "colorBlastCount": { "type": "integer" },
         "extraMovesCount": { "type": "integer" },
         "magicWandCount": { "type": "integer" },
         "cosmicBlastCount": { "type": "integer" },
+        "freeLuckySpinsCount": { "type": "integer" },
+        "lastLuckyWheelSpinDate": { "type": "integer" },
+        "lastVipDailyClaim": { "type": "integer" },
+        "lastDailyClaimDay": { "type": "integer" },
+        "infiniteLivesExpiryTimestamp": { "type": "integer" },
         "isVipSubscribed": { "type": "boolean", "description": "Server-verified VIP subscription entitlement." },
         "vipExpiryTimestamp": { "type": "integer", "description": "Epoch millis when VIP subscription expires." },
         "hasRemovedAds": { "type": "boolean", "description": "Server-verified permanent Remove Ads entitlement." },
@@ -54,6 +65,35 @@
         "updatedAt": { "type": "string", "format": "date-time", "description": "ServerTimestamp set on upsert." }
       },
       "required": ["levelId", "stars", "highScore", "completed", "updatedAt"]
+    },
+    "LoginHistoryEntry": {
+      "title": "LoginHistoryEntry",
+      "description": "Immutable owner-scoped sign-in and cloud-sync restoration audit record.",
+      "type": "object",
+      "properties": {
+        "sessionId": { "type": "string", "description": "Unique session record identifier matching document ID." },
+        "eventType": { "type": "string", "enum": ["LOGIN", "SESSION_RESTORE", "LOGOUT", "ACCOUNT_SWITCH", "CLOUD_SYNC"] },
+        "provider": { "type": "string", "description": "Authentication provider (e.g. GOOGLE, GUEST)." },
+        "displayName": { "type": "string", "description": "Player display name at event time (1-64 chars)." },
+        "restoredLevel": { "type": "integer", "description": "Highest unlocked level restored (1..1000)." },
+        "restoredCoins": { "type": "integer", "description": "Coin balance restored (>= 0)." },
+        "restoredLevelsCount": { "type": "integer", "description": "Completed level records preserved (0..1000)." },
+        "syncStatus": { "type": "string", "description": "Cloud sync outcome (e.g. CLOUD_SYNCED, LOCAL_ONLY)." },
+        "clientTimestamp": { "type": "integer", "description": "Client epoch millis when event occurred." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "ServerTimestamp recorded at creation." }
+      },
+      "required": [
+        "sessionId",
+        "eventType",
+        "provider",
+        "displayName",
+        "restoredLevel",
+        "restoredCoins",
+        "restoredLevelsCount",
+        "syncStatus",
+        "clientTimestamp",
+        "createdAt"
+      ]
     },
     "PurchaseRecord": {
       "title": "PurchaseRecord",
@@ -121,6 +161,20 @@
         "timestamp": { "type": "integer" }
       },
       "required": ["requestId", "email", "status", "timestamp"]
+    },
+    "LeaderboardEntry": {
+      "title": "LeaderboardEntry",
+      "description": "Non-PII public global leaderboard entry ranked by highest score.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID matching document ID." },
+        "displayName": { "type": "string", "description": "Public player display name (1-64 chars, no PII/email)." },
+        "countryCode": { "type": "string", "description": "Optional 2-letter ISO country code for country flag display." },
+        "highestScore": { "type": "integer", "description": "Monotonic personal best score (0..100000000)." },
+        "highestLevel": { "type": "integer", "description": "Monotonic highest unlocked/completed level (1..1000)." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "ServerTimestamp set on create/update." }
+      },
+      "required": ["userId", "displayName", "highestScore", "highestLevel", "updatedAt"]
     }
   },
   "firestore": {
@@ -131,6 +185,10 @@
     "/users/{userId}/level_progress/{levelId}": {
       "schema": { "$ref": "#/entities/LevelProgress" },
       "description": "Completed level stars and high scores for the owning player."
+    },
+    "/users/{userId}/login_history/{sessionId}": {
+      "schema": { "$ref": "#/entities/LoginHistoryEntry" },
+      "description": "Immutable sign-in and cloud-sync history entries isolated per owning player."
     },
     "/users/{userId}/purchases/{purchaseId}": {
       "schema": { "$ref": "#/entities/PurchaseRecord" },
@@ -147,6 +205,10 @@
     "/users/{userId}/deletion_requests/{requestId}": {
       "schema": { "$ref": "#/entities/DeletionRequest" },
       "description": "Immutable GDPR/Play account deletion audit record created by owner."
+    },
+    "/leaderboard/{userId}": {
+      "schema": { "$ref": "#/entities/LeaderboardEntry" },
+      "description": "Global leaderboard entry containing non-PII display stats writable strictly by its owner."
     },
     "/account_deletion_requests/{requestId}": {
       "schema": { "$ref": "#/entities/AccountDeletionRequest" },

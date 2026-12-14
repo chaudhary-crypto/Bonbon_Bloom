@@ -1,13 +1,15 @@
 package com.example.auth
 
+import com.example.BuildConfig
 import com.example.data.UserProfile
 import com.example.security.AntiCheatManager
 import com.google.firebase.auth.FirebaseAuth
 
 /**
  * AdminAuthManager enforces strict authorization for developer/owner tools:
- * - Administrative privileges are strictly gated to a verified Firebase Google
- *   Sign-In session matching OWNER_EMAIL (and/or server custom claim).
+ * - In release builds, administrative privileges are strictly gated to a verified Firebase Google
+ *   Sign-In session matching OWNER_EMAIL (emailVerified == true).
+ * - Generic identifiers such as "admin" are NEVER accepted.
  * - Plaintext credentials and offline password hashes are NEVER stored anywhere
  *   in application source or APK binaries.
  */
@@ -16,15 +18,33 @@ object AdminAuthManager {
     const val ADMIN_EMAIL = "omtesh@bonbonbloom.game"
     const val OWNER_EMAIL = "bhatiaomtesh02@gmail.com"
 
+    /**
+     * Strict owner email check used for release/cloud authorization decisions.
+     */
+    fun isStrictOwnerEmail(email: String?): Boolean {
+        if (email.isNullOrBlank()) return false
+        return email.trim().lowercase() == OWNER_EMAIL
+    }
+
     fun isAdminIdentifier(input: String): Boolean {
         val clean = input.trim().lowercase()
-        return clean == ADMIN_USERNAME || clean == ADMIN_EMAIL || clean == OWNER_EMAIL || clean == "admin"
+        if (clean == "admin") return false
+        return if (BuildConfig.DEBUG) {
+            clean == OWNER_EMAIL || clean == ADMIN_USERNAME || clean == ADMIN_EMAIL
+        } else {
+            clean == OWNER_EMAIL
+        }
     }
 
     fun isOwnerOrAdmin(identifier: String?): Boolean {
         if (identifier.isNullOrBlank()) return false
         val clean = identifier.trim().lowercase()
-        return clean == ADMIN_USERNAME || clean == ADMIN_EMAIL || clean == OWNER_EMAIL || clean == "admin"
+        if (clean == "admin") return false
+        return if (BuildConfig.DEBUG) {
+            clean == OWNER_EMAIL || clean == ADMIN_USERNAME || clean == ADMIN_EMAIL
+        } else {
+            clean == OWNER_EMAIL && isVerifiedFirebaseOwnerSession()
+        }
     }
 
     /**
@@ -54,6 +74,7 @@ object AdminAuthManager {
             coins = 99999,
             diamonds = 9999,
             lives = 5,
+            maxLives = 5,
             hammerCount = 99,
             shuffleCount = 99,
             colorBlastCount = 99,

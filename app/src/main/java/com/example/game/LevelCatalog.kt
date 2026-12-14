@@ -1,5 +1,14 @@
 package com.example.game
 
+enum class MapBiome(val shortLabel: String) {
+    Jungle("Jungle"),
+    Winter("Winter"),
+    Meadow("Meadow"),
+    Desert("Desert"),
+    Ocean("Ocean"),
+    Volcano("Volcano")
+}
+
 data class ChapterInfo(
     val chapterNumber: Int,
     val name: String,
@@ -7,7 +16,8 @@ data class ChapterInfo(
     val startLevel: Int,
     val endLevel: Int,
     val themeDescription: String,
-    val uniqueBlocker: String
+    val uniqueBlocker: String,
+    val biome: MapBiome = MapBiome.Jungle
 )
 
 object LevelCatalog {
@@ -16,32 +26,37 @@ object LevelCatalog {
     const val TOTAL_CHAPTERS = 20
 
     val CHAPTERS: List<ChapterInfo> = listOf(
-        ChapterInfo(1, "Candy Garden", "🌸", 1, 50, "Sunny floral garden with sugar blooms", "Sugar Jelly"),
-        ChapterInfo(2, "Chocolate Valley", "🍫", 51, 100, "Rich cocoa rapids and fudge cliffs", "Chocolate Squares"),
-        ChapterInfo(3, "Frozen Sweetlands", "❄️", 101, 150, "Crystalline sugar glaciers and ice mints", "Frosting Ice Cages"),
-        ChapterInfo(4, "Rainbow Hills", "🌈", 151, 200, "Vibrant multi-colored prism peaks", "Double Sugar Frosting"),
-        ChapterInfo(5, "Mystery Dessert Island", "🏝️", 201, 250, "Exotic tropical fruit confection paradise", "Spreading Honey"),
-        ChapterInfo(6, "Caramel Canyon", "🍯", 251, 300, "Golden gooey ridges and butter brittle", "Sticky Caramel"),
-        ChapterInfo(7, "Cotton Candy Clouds", "☁️", 301, 350, "Airy pastel puffs soaring in the sky", "Sugar Clouds"),
-        ChapterInfo(8, "Gummy Bear Lagoon", "🐻", 351, 400, "Sparkling soda waters and bouncy gummies", "Licorice Swirls"),
-        ChapterInfo(9, "Licorice Labyrinth", "🌀", 401, 450, "Twisted black and red licorice mazes", "Licorice Locks"),
-        ChapterInfo(10, "Marshmallow Meadows", "🍡", 451, 500, "Soft pillowy plains and sugar dusting", "Marshmallow Pillows"),
-        ChapterInfo(11, "Peppermint Peaks", "🍬", 501, 550, "Crisp minty slopes and candy cane spires", "Peppermint Cages"),
-        ChapterInfo(12, "Bubblegum Bay", "🎈", 551, 600, "Chewy pink shores and popping bubbles", "Bubblegum Cages"),
-        ChapterInfo(13, "Taffy Tundra", "🏔️", 601, 650, "Stretchy saltwater taffy snowfields", "Stretchy Taffy Cages"),
-        ChapterInfo(14, "Sugar Plum Forest", "🌲", 651, 700, "Enchanted violet candy groves", "Thorned Licorice"),
-        ChapterInfo(15, "Butterscotch Basin", "🍮", 701, 750, "Velvety caramel pools and wafer bridges", "Hard Wafer Blocks"),
-        ChapterInfo(16, "Toffee Volcano", "🌋", 751, 800, "Molten chocolate magma and crunchy honeycomb", "Molten Chocolate"),
-        ChapterInfo(17, "Jelly Bean Jungle", "🌴", 801, 850, "Densely populated vibrant sugar beans", "Dense Sugar Vines"),
-        ChapterInfo(18, "Lollipop Lane", "🍭", 851, 900, "Giant swirling lollipops lighting the path", "Lollipop Barricades"),
-        ChapterInfo(19, "Macaron Mirage", "🧁", 901, 950, "Delicate French pastry towers in the desert", "Macaron Shells"),
-        ChapterInfo(20, "Cosmic Confectionery", "🚀", 951, 1000, "Starlight sprinkles and gravity-defying treats", "Cosmic Crystal Gates")
+        ChapterInfo(1, "Emerald Jungle", "🌴", 1, 50, "Lush emerald canopy and tropical vines", "Sugar Jelly", MapBiome.Jungle),
+        ChapterInfo(2, "Winter Wonderland", "❄️", 51, 100, "Snowy alpine peaks and crystal glaciers", "Chocolate Squares", MapBiome.Winter),
+        ChapterInfo(3, "Candy Meadow", "🌸", 101, 150, "Sunny floral hills with sugar blooms", "Frosting Ice Cages", MapBiome.Meadow),
+        ChapterInfo(4, "Golden Desert", "🏜️", 151, 200, "Warm amber dunes and caramel oasis", "Double Sugar Frosting", MapBiome.Desert),
+        ChapterInfo(5, "Coral Ocean", "🌊", 201, 250, "Sparkling turquoise waves and sea pearls", "Spreading Honey", MapBiome.Ocean),
+        ChapterInfo(6, "Volcano Peak", "🌋", 251, 300, "Glowing magma ridges and toffee sparks", "Sticky Caramel", MapBiome.Volcano),
+        ChapterInfo(7, "Rainforest Falls", "🦜", 301, 350, "Misty jungle waterfalls and bamboo bridges", "Sugar Clouds", MapBiome.Jungle),
+        ChapterInfo(8, "Frostbite Glacier", "🏔️", 351, 400, "Northern aurora over frozen crystal valleys", "Licorice Swirls", MapBiome.Winter),
+        ChapterInfo(9, "Sakura Blossom", "🌺", 401, 450, "Floating pink petals and sweet breezes", "Licorice Locks", MapBiome.Meadow),
+        ChapterInfo(10, "Sunstone Canyon", "☀️", 451, 500, "Sunlit sandstone mesas and honeycomb caves", "Marshmallow Pillows", MapBiome.Desert),
+        ChapterInfo(11, "Sapphire Lagoon", "🐚", 501, 550, "Crystal reef coves and drifting bubbles", "Peppermint Cages", MapBiome.Ocean),
+        ChapterInfo(12, "Ember Fortress", "🔥", 551, 600, "Obsidian spires lit by golden embers", "Bubblegum Cages", MapBiome.Volcano),
+        ChapterInfo(13, "Treetop Canopy", "🌿", 601, 650, "High jungle walkways glowing with fireflies", "Stretchy Taffy Cages", MapBiome.Jungle),
+        ChapterInfo(14, "Snowdrop Village", "☃️", 651, 700, "Cozy winter pines and sparkling snowfall", "Thorned Licorice", MapBiome.Winter),
+        ChapterInfo(15, "Lavender Valley", "🪻", 701, 750, "Fragrant violet meadows under pastel skies", "Hard Wafer Blocks", MapBiome.Meadow),
+        ChapterInfo(16, "Mirage Oasis", "🐪", 751, 800, "Golden twilight sands and shimmering palms", "Molten Chocolate", MapBiome.Desert),
+        ChapterInfo(17, "Deep Sea Reef", "🐠", 801, 850, "Luminous underwater coral gardens", "Dense Sugar Vines", MapBiome.Ocean),
+        ChapterInfo(18, "Magma Summit", "⚡", 851, 900, "Crackling volcanic peaks at dusk", "Lollipop Barricades", MapBiome.Volcano),
+        ChapterInfo(19, "Ancient Jungle Ruins", "🗿", 901, 950, "Hidden emerald temples covered in vines", "Macaron Shells", MapBiome.Jungle),
+        ChapterInfo(20, "Aurora Ice Crown", "✨", 951, 1000, "Frozen starlight summit at the top of the world", "Cosmic Crystal Gates", MapBiome.Winter)
     )
 
     fun getChapterForLevel(levelId: Int): ChapterInfo {
         val clamped = levelId.coerceIn(1, MAX_LEVELS)
         val chapterIdx = ((clamped - 1) / LEVELS_PER_CHAPTER).coerceIn(0, CHAPTERS.lastIndex)
         return CHAPTERS[chapterIdx]
+    }
+
+    fun getBiomeForChapter(chapterNumber: Int): MapBiome {
+        val idx = (chapterNumber - 1).coerceIn(0, CHAPTERS.lastIndex)
+        return CHAPTERS[idx].biome
     }
 
     fun getWorldName(levelId: Int): String = getChapterForLevel(levelId).name
@@ -72,6 +87,28 @@ object LevelCatalog {
             levelId % 10 == 1 && levelId > 10 -> LevelDifficulty.Relief
             levelId % 3 == 0 -> LevelDifficulty.Normal
             else -> LevelDifficulty.Easy
+        }
+    }
+
+    fun getDifficultyLabel(levelId: Int): String = when (getDifficultyForLevel(levelId)) {
+        LevelDifficulty.Tutorial -> "✨ Tutorial Warmup"
+        LevelDifficulty.Easy -> "🌸 Breezy Stage"
+        LevelDifficulty.Normal -> "🍬 Classic Challenge"
+        LevelDifficulty.Hard -> "🔥 Hard Stage"
+        LevelDifficulty.Relief -> "🍀 Sweet Relief"
+        LevelDifficulty.Boss -> "👑 Chapter Boss"
+    }
+
+    fun getTacticalHint(level: LevelConfig): String {
+        val hasIce = level.initialIcePositions.isNotEmpty()
+        val hasChoc = level.initialChocolatePositions.isNotEmpty()
+        return when {
+            hasChoc && hasIce -> "Clear spreading chocolate first, then strike rockets through ice cages."
+            hasChoc -> "Match beside dark chocolate squares early before they block combos!"
+            hasIce -> "Create 4-in-a-row rockets or bombs to shatter frozen candy cages."
+            level.objective is LevelObjective.ClearAllJelly -> "Match near jelly squares — Striped + Bomb combos clear corners fast!"
+            level.objective is LevelObjective.CollectCandy -> "Focus on collecting ${(level.objective as LevelObjective.CollectCandy).candyType.name} clusters & Rainbow Bombs."
+            else -> "Chain 4+ candy matches for specials to multiply your cascade score!"
         }
     }
 
